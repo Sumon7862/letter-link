@@ -1,0 +1,23 @@
+{
+  "name": "letter-link",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Letter Link — swipe-letter word puzzle for web and Android",
+  "scripts": {
+    "start": "npx --yes serve . -p 4173",
+    "mobile": "npx --yes serve . -p 4173 --listen 0.0.0.0",
+    "check:levels": "node scripts/check-levels.js",
+    "test": "node scripts/smoke-test.js",
+    "build:www": "node scripts/build-www.js",
+    "cap:sync": "npm run build:www && npx cap sync android",
+    "android:open": "npm run cap:sync && npx cap open android",
+    "android:run": "npm run cap:sync && npx cap run android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.4.3",
+    "@capacitor/core": "^7.4.3"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.4.3"
+  }
+}

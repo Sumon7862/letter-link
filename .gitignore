@@ -1,0 +1,12 @@
+node_modules/
+www/
+ios/
+.idea/
+.vscode/
+*.log
+.DS_Store
+.env
+.env.*
+*.jks
+*.keystore
+local.properties

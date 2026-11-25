@@ -1,0 +1,12 @@
+{
+  "appId": "com.letterlink.game",
+  "appName": "Letter Link",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#8fd9b8"
+  }
+}

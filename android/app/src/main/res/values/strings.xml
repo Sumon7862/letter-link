@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Letter Link</string>
+    <string name="title_activity_main">Letter Link</string>
+    <string name="package_name">com.letterlink.game</string>
+    <string name="custom_url_scheme">com.letterlink.game</string>
+</resources>

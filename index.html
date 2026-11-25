@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
+    <meta name="theme-color" content="#8fd9b8">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="fullscreen" content="yes">
+    <meta name="apple-mobile-web-app-title" content="Letter Link">
+    <meta name="description" content="Letter Link — swipe letters on the wheel to fill the crossword and clear 150 levels.">
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="icon" href="assets/images/logo-mark.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="assets/icons/icon-512.jpg">
+    <title>Letter Link</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;600;700&family=Noto+Sans+Bengali:wght@500;700&family=Poppins:wght@400;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="css/styles.css?v=28">
+    <link rel="stylesheet" href="css/opening.css?v=28">
+</head>
+<body>
+
+<!-- Shared SVG icon set -->
+<svg xmlns="http://www.w3.org/2000/svg" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true">
+    <symbol id="ico-coin" viewBox="0 0 24 24" fill="none">
+        <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8"/>
+        <circle cx="12" cy="12" r="5.5" stroke="currentColor" stroke-width="1.6"/>
+        <path d="M12 8.2v7.6M9.6 10.2c.5-.7 1.3-1.1 2.4-1.1 1.5 0 2.4.7 2.4 1.8S13.5 12.6 12 12.6c-1.5 0-2.4.6-2.4 1.7 0 1.1.9 1.8 2.4 1.8 1.1 0 1.9-.4 2.4-1.1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="ico-settings" viewBox="0 0 24 24" fill="none">
+        <path d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4Z" stroke="currentColor" stroke-width="1.7"/>
+        <path d="M19.4 13a7.8 7.8 0 0 0 .05-2l2.02-1.57-2-3.46-2.4.96a7.9 7.9 0 0 0-1.73-1L15 3.5h-6l-.34 2.43a7.9 7.9 0 0 0-1.73 1l-2.4-.96-2 3.46L4.55 11a7.8 7.8 0 0 0 0 2l-2.02 1.57 2 3.46 2.4-.96c.53.42 1.11.76 1.73 1L9 20.5h6l.34-2.43c.62-.24 1.2-.58 1.73-1l2.4.96 2-3.46L19.4 13Z" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="ico-shuffle" viewBox="0 0 24 24" fill="none">
+        <path d="M16 3h5v5M8 3H3v5M21 3l-7.5 7.5M3 3l7.5 7.5M16 21h5v-5M8 21H3v-5M21 21l-7.5-7.5M3 21l7.5-7.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="ico-hint" viewBox="0 0 24 24" fill="none">
+        <path d="M9.5 18h5M10 21h4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+        <path d="M12 3a6 6 0 0 0-3.5 10.9c.7.5 1.2 1.3 1.4 2.1h4.2c.2-.8.7-1.6 1.4-2.1A6 6 0 0 0 12 3Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="ico-reveal" viewBox="0 0 24 24" fill="none">
+        <path d="M2.5 12S6.2 6.5 12 6.5 21.5 12 21.5 12 17.8 17.5 12 17.5 2.5 12 2.5 12Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+        <circle cx="12" cy="12" r="2.8" stroke="currentColor" stroke-width="1.7"/>
+    </symbol>
+    <symbol id="ico-main" viewBox="0 0 24 24" fill="none">
+        <path d="M5 4.5h6.2c.9 0 1.7.4 2.2 1.1L14 6.5l.6-.9c.5-.7 1.3-1.1 2.2-1.1H21v14.2h-5.2c-.9 0-1.7.3-2.3.9l-.5.5-.5-.5c-.6-.6-1.4-.9-2.3-.9H5V4.5z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+        <path d="M12 6.5v12.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="ico-levels" viewBox="0 0 24 24" fill="none">
+        <rect x="3.5" y="3.5" width="7" height="7" rx="1.8" stroke="currentColor" stroke-width="1.7"/>
+        <rect x="13.5" y="3.5" width="7" height="7" rx="1.8" stroke="currentColor" stroke-width="1.7"/>
+        <rect x="3.5" y="13.5" width="7" height="7" rx="1.8" stroke="currentColor" stroke-width="1.7"/>
+        <rect x="13.5" y="13.5" width="7" height="7" rx="1.8" stroke="currentColor" stroke-width="1.7"/>
+    </symbol>
+    <symbol id="ico-bonus" viewBox="0 0 24 24" fill="none">
+        <path d="M12 3.5 14.2 9l5.8.5-4.4 3.8 1.4 5.7L12 16.2 6.9 19l1.4-5.7L4 9.5 9.8 9 12 3.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="ico-close" viewBox="0 0 24 24" fill="none">
+        <path d="M7 7l10 10M17 7 7 17" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="ico-speak" viewBox="0 0 24 24" fill="none">
+        <path d="M4.5 9.5v5h3.2L12 18.2V5.8L7.7 9.5H4.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+        <path d="M15.2 9.2a3.2 3.2 0 0 1 0 5.6M17.6 7a5.6 5.6 0 0 1 0 10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="ico-chevron-left" viewBox="0 0 24 24" fill="none">
+        <path d="M14.5 6.5 9 12l5.5 5.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="ico-chevron-right" viewBox="0 0 24 24" fill="none">
+        <path d="M9.5 6.5 15 12l-5.5 5.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+</svg>
+
+<section id="opening-screen" aria-label="Letter Link opening">
+    <div class="opening-glow" aria-hidden="true"></div>
+    <div class="opening-sky" aria-hidden="true">
+        <span class="opening-blob b1"></span>
+        <span class="opening-blob b2"></span>
+        <span class="opening-blob b3"></span>
+    </div>
+    <div class="opening-orbit" aria-hidden="true">
+        <div class="orbit-ring soft"></div>
+        <div class="orbit-ring"></div>
+        <svg class="orbit-path" viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet">
+            <path d="M50 14 C72 18, 86 38, 82 58 C78 78, 58 88, 42 82 C24 74, 18 52, 28 34 C34 24, 42 16, 50 14"/>
+        </svg>
+        <span class="orbit-letter on-path">L</span>
+        <span class="orbit-letter">I</span>
+        <span class="orbit-letter on-path">N</span>
+        <span class="orbit-letter">K</span>
+        <span class="orbit-letter">W</span>
+    </div>
+
+    <div class="opening-hero">
+        <img class="opening-logo" src="assets/images/letter-link-logo.jpg" width="188" height="188" alt="Letter Link logo">
+        <h1 class="opening-brand">Letter Link</h1>
+        <p class="opening-tagline">Swipe letters. Discover words. Learn as you play.</p>
+        <button id="play-button" class="opening-cta" type="button">
+            <span class="cta-label">Play</span>
+        </button>
+        <p class="opening-meta">150 levels · English + বাংলা meanings</p>
+    </div>
+</section>
+
+<div id="viewport">
+<div id="game-world">
+    <canvas id="game-canvas" width="720" height="1560"></canvas>
+    <div id="coin-display" aria-live="polite">
+        <svg class="ui-ico coin-ico" aria-hidden="true"><use href="#ico-coin"></use></svg>
+        <span id="coin-count">100</span>
+    </div>
+
+    <button id="shuffle-button" type="button" aria-label="Shuffle letters" title="Shuffle">
+        <svg class="ui-ico shuffle-ico" aria-hidden="true"><use href="#ico-shuffle"></use></svg>
+    </button>
+
+    <div id="left-dock" class="side-dock left is-closed" data-side="left">
+        <button id="left-dock-toggle" class="dock-toggle" type="button" aria-label="Show tools" aria-expanded="false">
+            <svg class="ui-ico dock-ico open-ico" aria-hidden="true"><use href="#ico-chevron-right"></use></svg>
+            <svg class="ui-ico dock-ico close-ico" aria-hidden="true"><use href="#ico-chevron-left"></use></svg>
+        </button>
+        <div class="dock-cards">
+            <button id="settings-button" class="top-action" type="button" aria-label="Settings">
+                <svg class="ui-ico" aria-hidden="true"><use href="#ico-settings"></use></svg>
+                <small>SET</small>
+            </button>
+            <button id="hint-button" class="top-action" type="button" aria-label="Reveal one letter">
+                <svg class="ui-ico" aria-hidden="true"><use href="#ico-hint"></use></svg>
+                <small>HINT</small>
+                <small id="hint-cost-label">25</small>
+            </button>
+            <button id="reveal-button" class="top-action" type="button" aria-label="Reveal a word">
+                <svg class="ui-ico" aria-hidden="true"><use href="#ico-reveal"></use></svg>
+                <small>REVEAL</small>
+                <small id="reveal-cost-label">75</small>
+            </button>
+        </div>
+    </div>
+
+    <div id="right-dock" class="side-dock right is-closed" data-side="right">
+        <button id="right-dock-toggle" class="dock-toggle" type="button" aria-label="Show words" aria-expanded="false">
+            <svg class="ui-ico dock-ico open-ico" aria-hidden="true"><use href="#ico-chevron-left"></use></svg>
+            <svg class="ui-ico dock-ico close-ico" aria-hidden="true"><use href="#ico-chevron-right"></use></svg>
+        </button>
+        <div class="dock-cards">
+            <button id="map-button" class="learn-card" type="button" aria-label="Open level map">
+                <svg class="ui-ico" aria-hidden="true"><use href="#ico-levels"></use></svg>
+                <small>LEVEL</small>
+                <small id="level-title">1</small>
+            </button>
+            <button id="main-words-card" class="learn-card" type="button" aria-label="Open main words">
+                <svg class="ui-ico" aria-hidden="true"><use href="#ico-main"></use></svg>
+                <small>MAIN</small>
+                <small id="main-count">0</small>
+            </button>
+            <button id="bonus-words-card" class="learn-card" type="button" aria-label="Open bonus words">
+                <svg class="ui-ico" aria-hidden="true"><use href="#ico-bonus"></use></svg>
+                <small>BONUS</small>
+                <small id="bonus-count">0</small>
+            </button>
+        </div>
+    </div>
+
+    <div id="words-panel-overlay" class="words-panel-overlay" aria-hidden="true">
+        <div class="words-panel" role="dialog" aria-labelledby="words-panel-title">
+            <div class="words-panel-head">
+                <div>
+                    <h2 id="words-panel-title">Main words</h2>
+                    <p class="words-panel-sub">Tap a word to learn its meaning</p>
+                </div>
+                <button id="close-words-panel" class="settings-close" type="button" aria-label="Close words">
+                    <svg class="ui-ico" aria-hidden="true"><use href="#ico-close"></use></svg>
+                </button>
+            </div>
+            <div id="words-panel-list" class="words-panel-list">
+                <span class="bonus-empty">No words yet</span>
+            </div>
+        </div>
+    </div>
+
+    <div id="meaning-overlay" class="meaning-overlay" aria-hidden="true">
+        <div class="meaning-card" role="dialog" aria-labelledby="meaning-word">
+            <div class="meaning-head">
+                <div class="meaning-head-copy">
+                    <div class="meaning-title-row">
+                        <h2 id="meaning-word">WORD</h2>
+                        <button id="speak-word-button" class="speak-btn" type="button" aria-label="Hear pronunciation">
+                            <svg class="ui-ico" aria-hidden="true"><use href="#ico-speak"></use></svg>
+                        </button>
+                    </div>
+                    <p id="meaning-kind" class="meaning-kind"></p>
+                    <p id="meaning-phonetic" class="meaning-phonetic"></p>
+                </div>
+                <button id="close-meaning-button" class="settings-close" type="button" aria-label="Close meaning">
+                    <svg class="ui-ico" aria-hidden="true"><use href="#ico-close"></use></svg>
+                </button>
+            </div>
+            <div id="meaning-body" class="meaning-body">
+                <p class="bonus-empty">Loading…</p>
+            </div>
+        </div>
+    </div>
+
+    <div id="word-preview"></div>
+    <div id="feedback-toast" aria-live="polite"></div>
+
+    <div id="level-map-overlay" aria-label="Level map">
+        <div class="map-card">
+            <div class="map-header">
+                <h2>World Map</h2>
+                <button id="close-map-button" type="button" aria-label="Close map">
+                    <svg class="ui-ico" aria-hidden="true"><use href="#ico-close"></use></svg>
+                </button>
+            </div>
+            <div id="world-list"></div>
+        </div>
+    </div>
+    <div class="completion-overlay" id="completion-overlay">
+        <div class="completion-card">
+            <h2 id="completion-heading">Amazing!</h2>
+            <p>Level Complete!</p>
+            <p class="completion-detail" id="completion-coins"></p>
+            <div id="completion-bonus-words" class="completion-bonus">Bonus words will appear here.</div>
+            <button id="next-level-button" type="button">Next Level</button>
+        </div>
+    </div>
+    <div id="tutorial-overlay" aria-hidden="true">
+        <div id="tutorial-copy">Swipe through the letters to make a word!</div>
+        <div id="tutorial-hand">👆</div>
+    </div>
+    <div id="settings-overlay" class="settings-overlay" aria-label="Settings">
+        <div class="settings-card">
+            <div class="settings-head">
+                <div class="settings-title-wrap">
+                    <svg class="ui-ico settings-title-ico" aria-hidden="true"><use href="#ico-settings"></use></svg>
+                    <h2>Settings</h2>
+                </div>
+                <button id="close-settings-button" class="settings-close" type="button" aria-label="Close settings">
+                    <svg class="ui-ico" aria-hidden="true"><use href="#ico-close"></use></svg>
+                </button>
+            </div>
+
+            <div class="settings-block">
+                <label class="volume-setting">
+                    <span>Master volume <b id="master-volume-value">80%</b></span>
+                    <input id="master-volume-slider" type="range" min="0" max="100" step="1" aria-label="Master volume">
+                </label>
+                <label class="volume-setting">
+                    <span>Sound effects <b id="sfx-volume-value">80%</b></span>
+                    <input id="sfx-volume-slider" type="range" min="0" max="100" step="1" aria-label="Sound effects volume">
+                </label>
+            </div>
+
+            <div class="settings-block settings-danger">
+                <p class="settings-block-label">Progress</p>
+                <button id="reset-progress-button" type="button">Reset Progress</button>
+                <div id="reset-confirmation">
+                    <p>Reset your level, coins, and unlocked worlds?</p>
+                    <button id="confirm-reset-button" type="button">Yes, reset progress</button>
+                    <button id="cancel-reset-button" type="button">Keep my progress</button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+</div>
+
+<script src="js/config.js?v=28"></script>
+<script src="js/assets.js?v=28"></script>
+<script src="js/lib.js?v=28"></script>
+<script src="js/levels.js?v=28"></script>
+<script src="js/dictionary.js?v=28"></script>
+<script src="js/game.js?v=28"></script>
+<script src="js/scale.js?v=28"></script>
+<script src="js/opening.js?v=28"></script>
+<script src="js/main.js?v=28"></script>
+</body>
+</html>
