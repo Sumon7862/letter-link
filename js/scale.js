@@ -1,5 +1,6 @@
 /**
- * Fit 720×1560 stage to any phone without squashing UI proportions.
+ * Fit the design stage (720×1560 — same as gameConfig.designWidth/Height
+ * and the <canvas> attributes) to any phone without squashing UI proportions.
  */
 (function () {
     const DESIGN_W = 720;

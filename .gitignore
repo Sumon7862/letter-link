@@ -9,4 +9,8 @@ ios/
 .env.*
 *.jks
 *.keystore
+android/keystore.properties
+android/letter-link-upload.jks
 local.properties
+play-store/UPLOAD_NOTES.local.md
+play-store/release/

@@ -105,10 +105,12 @@ canvas#game-canvas {
 
 #level-title {
     display: block;
-    font: 700 18px 'Fredoka', sans-serif;
+    font: 700 16px 'Fredoka', sans-serif;
     letter-spacing: .2px;
     color: #1f3a28;
     line-height: 1.1;
+    text-align: center;
+    max-width: 100%;
 }
 
 .ui-ico {
@@ -326,6 +328,21 @@ canvas#game-canvas {
     color: #3d6b44;
 }
 
+#settings-button small {
+    font-size: 10px;
+    letter-spacing: .2px;
+}
+
+#hint-cost-label,
+#reveal-cost-label,
+#main-count,
+#bonus-count {
+    font: 700 17px 'Fredoka', sans-serif;
+    letter-spacing: .2px;
+    color: #1f3a28;
+    line-height: 1.1;
+}
+
 .top-action:active,
 .learn-card:active {
     transform: scale(.94);
@@ -380,6 +397,28 @@ canvas#game-canvas {
     gap: 12px;
 }
 
+.words-panel-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.words-replay-btn {
+    border: 0;
+    border-radius: 14px;
+    padding: 10px 14px;
+    background: #2f7a3a;
+    color: #fff;
+    font: 700 14px 'Fredoka', sans-serif;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.words-replay-btn:active {
+    transform: scale(.96);
+}
+
 .words-panel-head h2 {
     margin: 0;
     font: 700 30px 'Fredoka', sans-serif;
@@ -390,6 +429,14 @@ canvas#game-canvas {
     margin: 4px 0 0;
     font: 500 14px 'Poppins', sans-serif;
     color: #6a7d70;
+}
+
+.words-review-section-label {
+    margin: 0 0 8px;
+    font: 700 13px 'Poppins', sans-serif;
+    letter-spacing: .4px;
+    color: #5a7060;
+    text-transform: uppercase;
 }
 
 .words-panel-list {
@@ -429,12 +476,12 @@ canvas#game-canvas {
     align-items: center;
     gap: 8px;
     margin-bottom: 10px;
-    font: 700 14px 'Poppins', sans-serif;
+    font: 700 16px 'Poppins', sans-serif;
     color: #3d6b44;
 }
 
 .words-level-label em {
-    font: 700 11px 'Poppins', sans-serif;
+    font: 700 12px 'Poppins', sans-serif;
     font-style: normal;
     letter-spacing: .3px;
     text-transform: uppercase;
@@ -446,12 +493,12 @@ canvas#game-canvas {
 
 .words-level-label b {
     margin-left: auto;
-    min-width: 22px;
-    height: 22px;
+    min-width: 28px;
+    height: 28px;
     border-radius: 999px;
     background: rgba(255,255,255,.85);
     color: #2f5638;
-    font: 700 12px/22px 'Fredoka', sans-serif;
+    font: 700 15px/28px 'Fredoka', sans-serif;
     text-align: center;
 }
 
@@ -469,7 +516,7 @@ canvas#game-canvas {
     border-radius: 999px;
     background: #eef7e9;
     color: #2f5638;
-    font: 700 16px 'Fredoka', sans-serif;
+    font: 700 18px 'Fredoka', sans-serif;
     letter-spacing: .3px;
     cursor: pointer;
     touch-action: manipulation;
@@ -782,7 +829,7 @@ canvas#game-canvas {
 }
 
 .world-progress {
-    font: 600 15px 'Poppins', sans-serif;
+    font: 600 17px 'Poppins', sans-serif;
 }
 
 .level-grid {
@@ -797,13 +844,24 @@ canvas#game-canvas {
     border-radius: 22px;
     background: rgba(255,255,255,.94);
     color: #37633e;
-    font: 700 26px 'Fredoka', sans-serif;
+    font: 700 30px 'Fredoka', sans-serif;
     box-shadow: 0 4px 10px rgba(0,0,0,.12);
     touch-action: manipulation;
 }
 
 .level-choice.unlocked { cursor: pointer; }
-.level-choice.completed { background: #e5f6de; }
+.level-choice.completed {
+    background: linear-gradient(180deg, #d8f5cf 0%, #b6e8a8 100%);
+    color: #1f5c2a;
+    box-shadow: inset 0 0 0 3px rgba(46, 160, 67, .45), 0 4px 10px rgba(0,0,0,.12);
+}
+.level-choice.completed small {
+    display: block;
+    margin-top: 2px;
+    font: 700 11px 'Poppins', sans-serif;
+    letter-spacing: .3px;
+    color: #2f7a3a;
+}
 .level-choice.locked { color: #91a096; background: rgba(245,247,245,.8); }
 .level-choice.current { outline: 4px solid #ffd45c; }
 
@@ -891,11 +949,61 @@ canvas#game-canvas {
     box-shadow: 0 8px 24px rgba(30,65,34,.16);
     transition: opacity .2s, transform .2s;
     white-space: nowrap;
+    max-width: 86%;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 #feedback-toast.show {
     opacity: 1;
     transform: translate(-50%, 0) scale(1);
+}
+
+#feedback-toast.is-success {
+    color: #2e7d32;
+    box-shadow: 0 8px 24px rgba(46, 125, 50, .2);
+}
+
+#feedback-toast.is-bonus {
+    color: #6a4c9c;
+    box-shadow: 0 8px 24px rgba(106, 76, 156, .2);
+}
+
+#feedback-toast.is-error {
+    color: #b23b2f;
+    box-shadow: 0 8px 24px rgba(178, 59, 47, .18);
+}
+
+.daily-streak-label {
+    margin: 6px 0 0;
+    font: 700 14px 'Poppins', sans-serif;
+    letter-spacing: .3px;
+    color: #b86a12;
+}
+
+.daily-streak-label[hidden] {
+    display: none !important;
+}
+
+.haptics-setting {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 4px;
+}
+
+.haptics-setting span {
+    margin-bottom: 0;
+    flex: 1;
+}
+
+.haptics-setting input[type="checkbox"] {
+    width: 22px !important;
+    height: 22px;
+    margin: 0;
+    flex: 0 0 22px;
+    accent-color: #4CAF50;
 }
 
 .settings-overlay {
@@ -1000,6 +1108,238 @@ canvas#game-canvas {
     box-shadow: inset 0 0 0 1px rgba(180, 80, 60, .1);
 }
 
+.daily-card {
+    position: absolute;
+    top: 78px;
+    left: 18px;
+    width: 94px;
+    height: 94px;
+    z-index: 4;
+    border: 0;
+    border-radius: 28px;
+    background: linear-gradient(180deg, #fff6e8 0%, #ffe2b8 100%);
+    color: #b86a12;
+    box-shadow: 0 7px 20px rgba(180, 110, 30, .18);
+    cursor: pointer;
+    touch-action: manipulation;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1px;
+    padding: 8px 6px;
+    transition: transform .18s var(--ease-out), box-shadow .18s var(--ease-out);
+}
+
+.daily-card .ui-ico {
+    width: 28px;
+    height: 28px;
+    margin: 0 0 2px;
+    color: #d98935;
+}
+
+.daily-card small {
+    display: block;
+    font: 700 12px 'Poppins', sans-serif;
+    letter-spacing: .4px;
+    color: #9a6418;
+}
+
+#daily-card-day {
+    font: 700 15px 'Fredoka', sans-serif;
+    letter-spacing: .2px;
+    color: #7a4a0e;
+    line-height: 1.1;
+    text-align: center;
+}
+
+.daily-card:active {
+    transform: scale(.94);
+}
+
+.daily-card.is-active {
+    box-shadow: 0 0 0 3px rgba(217, 137, 53, .45), 0 7px 20px rgba(180, 110, 30, .18);
+}
+
+.daily-calendar-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 29;
+    display: none;
+    align-items: flex-end;
+    justify-content: center;
+    padding: 28px;
+    box-sizing: border-box;
+    background: rgba(17, 36, 26, .52);
+}
+
+.daily-calendar-overlay.show {
+    display: flex;
+    animation: overlay-in .24s ease-out forwards;
+}
+
+.daily-calendar-card {
+    width: 100%;
+    max-height: 78%;
+    overflow: auto;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y;
+    overscroll-behavior: contain;
+    box-sizing: border-box;
+    padding: 22px 20px 24px;
+    border-radius: 28px 28px 24px 24px;
+    background: rgba(255,255,255,.98);
+    box-shadow: 0 18px 48px rgba(0,0,0,.24);
+    color: #314638;
+    animation: card-enter .3s cubic-bezier(.2,.8,.2,1) both;
+}
+
+.daily-calendar-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+}
+
+.daily-calendar-head h2 {
+    margin: 0;
+    font: 700 30px 'Fredoka', sans-serif;
+    color: #244832;
+}
+
+.daily-calendar-sub {
+    margin: 4px 0 0;
+    font: 500 14px 'Poppins', sans-serif;
+    color: #6a7d70;
+}
+
+.daily-calendar-nav {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 12px;
+}
+
+#daily-cal-month-label {
+    margin: 0;
+    font: 700 20px 'Fredoka', sans-serif;
+    color: #2f5638;
+}
+
+.daily-cal-nav-btn {
+    width: 44px;
+    height: 44px;
+    border: 0;
+    border-radius: 14px;
+    background: #f3f8f1;
+    color: #2f7a3a;
+    font: 700 28px/1 'Fredoka', sans-serif;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.daily-cal-nav-btn:disabled {
+    opacity: .35;
+    cursor: default;
+    color: #8aa090;
+}
+
+.daily-cal-weekdays {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 6px;
+    margin-bottom: 8px;
+    text-align: center;
+    font: 700 12px 'Poppins', sans-serif;
+    color: #7a9080;
+}
+
+.daily-cal-grid {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 6px;
+}
+
+.daily-cal-day {
+    min-height: 54px;
+    border: 0;
+    border-radius: 14px;
+    background: #f4f7f3;
+    color: #314638;
+    font: 700 16px 'Fredoka', sans-serif;
+    cursor: pointer;
+    touch-action: manipulation;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    padding: 4px;
+}
+
+.daily-cal-day small {
+    font: 700 10px 'Poppins', sans-serif;
+    letter-spacing: .2px;
+}
+
+.daily-cal-day.empty {
+    background: transparent;
+    pointer-events: none;
+}
+
+.daily-cal-day.done {
+    background: linear-gradient(180deg, #d8f5cf 0%, #b6e8a8 100%);
+    color: #1f5c2a;
+    box-shadow: inset 0 0 0 3px rgba(46, 160, 67, .5);
+    font-weight: 700;
+}
+
+.daily-cal-day.miss {
+    background: #fff3e0;
+    color: #9a6418;
+    box-shadow: inset 0 0 0 2px rgba(217, 137, 53, .35);
+}
+
+.daily-cal-day.today {
+    outline: 3px solid #ffd45c;
+}
+
+.daily-cal-day.locked {
+    background: #eef1ee;
+    color: #9aa89e;
+    cursor: default;
+    opacity: .72;
+}
+
+.daily-cal-day:active:not(.locked):not(.empty) {
+    transform: scale(.96);
+}
+
+.daily-cal-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 14px;
+    margin-top: 14px;
+    font: 600 13px 'Poppins', sans-serif;
+    color: #5a7060;
+}
+
+.daily-cal-legend i {
+    display: inline-block;
+    width: 12px;
+    height: 12px;
+    border-radius: 4px;
+    margin-right: 6px;
+    vertical-align: -1px;
+}
+
+.daily-cal-legend i.done { background: #4CAF50; }
+.daily-cal-legend i.miss { background: #d98935; }
+.daily-cal-legend i.today { background: #ffd45c; }
+.daily-cal-legend i.locked { background: #c5cdc7; }
+
 .volume-setting {
     display: block;
     margin: 0 0 16px;
@@ -1015,7 +1355,7 @@ canvas#game-canvas {
 
 .volume-setting span b {
     color: #2f7a3a;
-    font-family: 'Fredoka', sans-serif;
+    font: 700 20px 'Fredoka', sans-serif;
 }
 
 .volume-setting input {
@@ -1024,6 +1364,7 @@ canvas#game-canvas {
     accent-color: #4CAF50;
 }
 
+#privacy-policy-button,
 #reset-progress-button,
 #confirm-reset-button {
     width: 100%;
@@ -1036,6 +1377,27 @@ canvas#game-canvas {
     font: 700 20px 'Fredoka', sans-serif;
     box-shadow: 0 4px 12px rgba(116,53,35,.1);
     touch-action: manipulation;
+}
+
+#privacy-policy-button {
+    background: #e8f5e9;
+    color: #2e7d32;
+    box-shadow: 0 4px 12px rgba(46, 125, 50, .1);
+}
+
+.privacy-card {
+    max-height: 86%;
+    display: flex;
+    flex-direction: column;
+}
+
+.privacy-frame {
+    width: 100%;
+    flex: 1;
+    min-height: 420px;
+    border: 0;
+    border-radius: 16px;
+    background: #f3faf4;
 }
 
 #confirm-reset-button {

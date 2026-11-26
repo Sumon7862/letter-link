@@ -17,8 +17,21 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;600;700&family=Noto+Sans+Bengali:wght@500;700&family=Poppins:wght@400;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="css/styles.css?v=28">
-    <link rel="stylesheet" href="css/opening.css?v=28">
+    <link rel="stylesheet" href="css/styles.css?v=41">
+    <link rel="stylesheet" href="css/opening.css?v=41">
+    <!-- Hide game before CSS/JS parse so splash never flashes the board underneath -->
+    <style>
+        #viewport.is-booting,
+        #viewport[data-boot="1"] {
+            opacity: 0 !important;
+            visibility: hidden !important;
+            pointer-events: none !important;
+        }
+        #opening-screen {
+            opacity: 1;
+            visibility: visible;
+        }
+    </style>
 </head>
 <body>
 
@@ -103,27 +116,63 @@
     </div>
 </section>
 
-<div id="viewport">
+<div id="viewport" class="is-booting" data-boot="1">
 <div id="game-world">
-    <canvas id="game-canvas" width="720" height="1560"></canvas>
+    <canvas id="game-canvas" width="720" height="1560" tabindex="0" role="application" aria-label="Letter wheel. Swipe or type letters to spell a word. Enter submits, Backspace undoes, Escape clears."></canvas>
     <div id="coin-display" aria-live="polite">
         <svg class="ui-ico coin-ico" aria-hidden="true"><use href="#ico-coin"></use></svg>
         <span id="coin-count">100</span>
+    </div>
+
+    <button id="daily-challenge-button" class="daily-card" type="button" aria-label="Open daily calendar">
+        <svg class="ui-ico" aria-hidden="true"><use href="#ico-bonus"></use></svg>
+        <small>DAILY</small>
+        <small id="daily-card-day">--</small>
+    </button>
+
+    <div id="daily-calendar-overlay" class="daily-calendar-overlay" aria-hidden="true">
+        <div class="daily-calendar-card" role="dialog" aria-labelledby="daily-calendar-title">
+            <div class="daily-calendar-head">
+                <div>
+                    <h2 id="daily-calendar-title">Daily Challenge</h2>
+                    <p class="daily-calendar-sub">Completed days · missing days you can still clear</p>
+                    <p id="daily-streak-label" class="daily-streak-label" hidden></p>
+                </div>
+                <button id="close-daily-calendar" class="settings-close" type="button" aria-label="Close calendar">
+                    <svg class="ui-ico" aria-hidden="true"><use href="#ico-close"></use></svg>
+                </button>
+            </div>
+            <div class="daily-calendar-nav">
+                <button id="daily-cal-prev" class="daily-cal-nav-btn" type="button" aria-label="Previous month">‹</button>
+                <h3 id="daily-cal-month-label">Month</h3>
+                <button id="daily-cal-next" class="daily-cal-nav-btn" type="button" aria-label="Next month">›</button>
+            </div>
+            <div class="daily-cal-weekdays" aria-hidden="true">
+                <span>Su</span><span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span>
+            </div>
+            <div id="daily-cal-grid" class="daily-cal-grid"></div>
+            <div class="daily-cal-legend">
+                <span><i class="done"></i> Done</span>
+                <span><i class="miss"></i> Missing</span>
+                <span><i class="today"></i> Today</span>
+                <span><i class="locked"></i> Locked</span>
+            </div>
+        </div>
     </div>
 
     <button id="shuffle-button" type="button" aria-label="Shuffle letters" title="Shuffle">
         <svg class="ui-ico shuffle-ico" aria-hidden="true"><use href="#ico-shuffle"></use></svg>
     </button>
 
-    <div id="left-dock" class="side-dock left is-closed" data-side="left">
-        <button id="left-dock-toggle" class="dock-toggle" type="button" aria-label="Show tools" aria-expanded="false">
+    <div id="left-dock" class="side-dock left is-open" data-side="left">
+        <button id="left-dock-toggle" class="dock-toggle" type="button" aria-label="Hide tools" aria-expanded="true">
             <svg class="ui-ico dock-ico open-ico" aria-hidden="true"><use href="#ico-chevron-right"></use></svg>
             <svg class="ui-ico dock-ico close-ico" aria-hidden="true"><use href="#ico-chevron-left"></use></svg>
         </button>
         <div class="dock-cards">
             <button id="settings-button" class="top-action" type="button" aria-label="Settings">
                 <svg class="ui-ico" aria-hidden="true"><use href="#ico-settings"></use></svg>
-                <small>SET</small>
+                <small>SETTING</small>
             </button>
             <button id="hint-button" class="top-action" type="button" aria-label="Reveal one letter">
                 <svg class="ui-ico" aria-hidden="true"><use href="#ico-hint"></use></svg>
@@ -138,8 +187,8 @@
         </div>
     </div>
 
-    <div id="right-dock" class="side-dock right is-closed" data-side="right">
-        <button id="right-dock-toggle" class="dock-toggle" type="button" aria-label="Show words" aria-expanded="false">
+    <div id="right-dock" class="side-dock right is-open" data-side="right">
+        <button id="right-dock-toggle" class="dock-toggle" type="button" aria-label="Hide words" aria-expanded="true">
             <svg class="ui-ico dock-ico open-ico" aria-hidden="true"><use href="#ico-chevron-left"></use></svg>
             <svg class="ui-ico dock-ico close-ico" aria-hidden="true"><use href="#ico-chevron-right"></use></svg>
         </button>
@@ -167,11 +216,14 @@
             <div class="words-panel-head">
                 <div>
                     <h2 id="words-panel-title">Main words</h2>
-                    <p class="words-panel-sub">Tap a word to learn its meaning</p>
+                    <p id="words-panel-sub" class="words-panel-sub">Tap a word to learn its meaning</p>
                 </div>
-                <button id="close-words-panel" class="settings-close" type="button" aria-label="Close words">
-                    <svg class="ui-ico" aria-hidden="true"><use href="#ico-close"></use></svg>
-                </button>
+                <div class="words-panel-actions">
+                    <button id="words-panel-replay" class="words-replay-btn" type="button" hidden>Replay</button>
+                    <button id="close-words-panel" class="settings-close" type="button" aria-label="Close words">
+                        <svg class="ui-ico" aria-hidden="true"><use href="#ico-close"></use></svg>
+                    </button>
+                </div>
             </div>
             <div id="words-panel-list" class="words-panel-list">
                 <span class="bonus-empty">No words yet</span>
@@ -226,15 +278,15 @@
         </div>
     </div>
     <div id="tutorial-overlay" aria-hidden="true">
-        <div id="tutorial-copy">Swipe through the letters to make a word!</div>
-        <div id="tutorial-hand">👆</div>
+        <div id="tutorial-copy">Swipe or type letters to make a word!</div>
+        <div id="tutorial-hand" aria-hidden="true">👆</div>
     </div>
     <div id="settings-overlay" class="settings-overlay" aria-label="Settings">
-        <div class="settings-card">
+        <div class="settings-card" role="dialog" aria-labelledby="settings-title">
             <div class="settings-head">
                 <div class="settings-title-wrap">
                     <svg class="ui-ico settings-title-ico" aria-hidden="true"><use href="#ico-settings"></use></svg>
-                    <h2>Settings</h2>
+                    <h2 id="settings-title">Settings</h2>
                 </div>
                 <button id="close-settings-button" class="settings-close" type="button" aria-label="Close settings">
                     <svg class="ui-ico" aria-hidden="true"><use href="#ico-close"></use></svg>
@@ -250,6 +302,15 @@
                     <span>Sound effects <b id="sfx-volume-value">80%</b></span>
                     <input id="sfx-volume-slider" type="range" min="0" max="100" step="1" aria-label="Sound effects volume">
                 </label>
+                <label class="volume-setting haptics-setting">
+                    <span>Vibration feedback</span>
+                    <input id="haptics-toggle" type="checkbox" checked aria-label="Vibration feedback">
+                </label>
+            </div>
+
+            <div class="settings-block">
+                <p class="settings-block-label">About</p>
+                <button id="privacy-policy-button" type="button">Privacy Policy</button>
             </div>
 
             <div class="settings-block settings-danger">
@@ -263,17 +324,30 @@
             </div>
         </div>
     </div>
+    <div id="privacy-overlay" class="settings-overlay" aria-hidden="true">
+        <div class="settings-card privacy-card" role="dialog" aria-labelledby="privacy-title">
+            <div class="settings-head">
+                <div class="settings-title-wrap">
+                    <h2 id="privacy-title">Privacy Policy</h2>
+                </div>
+                <button id="close-privacy-button" class="settings-close" type="button" aria-label="Close privacy policy">
+                    <svg class="ui-ico" aria-hidden="true"><use href="#ico-close"></use></svg>
+                </button>
+            </div>
+            <iframe id="privacy-frame" class="privacy-frame" title="Privacy Policy" src="about:blank"></iframe>
+        </div>
+    </div>
 </div>
 </div>
 
-<script src="js/config.js?v=28"></script>
-<script src="js/assets.js?v=28"></script>
-<script src="js/lib.js?v=28"></script>
-<script src="js/levels.js?v=28"></script>
-<script src="js/dictionary.js?v=28"></script>
-<script src="js/game.js?v=28"></script>
-<script src="js/scale.js?v=28"></script>
-<script src="js/opening.js?v=28"></script>
-<script src="js/main.js?v=28"></script>
+<script src="js/config.js?v=41"></script>
+<script src="js/assets.js?v=41"></script>
+<script src="js/lib.js?v=41"></script>
+<script src="js/levels.js?v=41"></script>
+<script src="js/dictionary.js?v=41"></script>
+<script src="js/game.js?v=41"></script>
+<script src="js/scale.js?v=41"></script>
+<script src="js/opening.js?v=41"></script>
+<script src="js/main.js?v=41"></script>
 </body>
 </html>

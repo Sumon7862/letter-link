@@ -298,6 +298,102 @@
     LEVELS.forEach(level => level.words.forEach(word => BONUS_DICTIONARY.add(word)));
     CURATED_WORD_BANK.forEach(word => BONUS_DICTIONARY.add(word));
 
+    function dateKeyFromDate(date) {
+        const d = date instanceof Date ? date : new Date();
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return `${y}-${m}-${day}`;
+    }
+
+    const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+        'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+    function formatDateLabel(dateOrKey) {
+        let key = '';
+        if (typeof dateOrKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateOrKey)) {
+            key = dateOrKey;
+        } else {
+            key = dateKeyFromDate(dateOrKey instanceof Date ? dateOrKey : new Date());
+        }
+        const [y, m, d] = key.split('-');
+        const mon = MONTH_SHORT[Number(m) - 1] || m;
+        return `${Number(d)} ${mon} ${y}`;
+    }
+
+    function mulberry32(seed) {
+        let a = seed >>> 0;
+        return function () {
+            a = (a + 0x6D2B79F5) >>> 0;
+            let t = a;
+            t = Math.imul(t ^ (t >>> 15), t | 1);
+            t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+            return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+    }
+
+    function seedFromDateKey(key) {
+        let h = 2166136261;
+        for (let i = 0; i < key.length; i++) {
+            h ^= key.charCodeAt(i);
+            h = Math.imul(h, 16777619);
+        }
+        return h >>> 0;
+    }
+
+    /**
+     * One very hard daily puzzle from local calendar date:
+     * long wheel + many interlocking answer words.
+     */
+    function getDailyChallenge(date) {
+        const key = dateKeyFromDate(date);
+        const rand = mulberry32(seedFromDateKey(key));
+        const bank = [...CURATED_WORD_BANK].filter(w => w.length >= 3 && /^[A-Z]+$/.test(w));
+        const bases = [...new Set(BASE_CANDIDATES.concat(bank))]
+            .filter(w => w.length >= 7 && w.length <= 8);
+
+        const scored = bases.map(base => {
+            const letters = base.split('');
+            const matches = bank
+                .filter(word => canSpellWithWheel(word, letters))
+                .filter((word, i, arr) => arr.indexOf(word) === i)
+                .sort((a, b) => b.length - a.length || a.localeCompare(b));
+            if (!matches.includes(base)) matches.unshift(base);
+            return { base, matches, count: matches.length };
+        }).filter(item => item.count >= 12)
+            .sort((a, b) => b.count - a.count || b.base.length - a.base.length || a.base.localeCompare(b.base));
+
+        if (!scored.length) {
+            // Extreme fallback — still playable
+            const base = 'CERTAIN';
+            const letters = base.split('');
+            const matches = bank.filter(word => canSpellWithWheel(word, letters));
+            return {
+                dateKey: key,
+                dateLabel: formatDateLabel(key),
+                letters: shuffledWheel(base, seedFromDateKey(key)),
+                words: [base, ...matches.filter(w => w !== base).slice(0, 13)],
+                tier: 'daily',
+                targetCount: Math.min(14, 1 + matches.length)
+            };
+        }
+
+        // Prefer the hardest pack for the day, with seeded variety among the top tier
+        const top = scored.slice(0, Math.min(48, scored.length));
+        const pick = top[Math.floor(rand() * top.length)];
+        const target = Math.min(22, Math.max(14, pick.count));
+        const words = pick.matches.slice(0, target);
+        return {
+            dateKey: key,
+            dateLabel: formatDateLabel(key),
+            letters: shuffledWheel(pick.base, seedFromDateKey(key) + words.length),
+            words,
+            tier: 'daily',
+            baseWord: pick.base,
+            targetCount: words.length
+        };
+    }
+
     window.LetterLinkData = {
         WORLD_NAMES,
         WORLD_FALLBACKS,
@@ -305,6 +401,10 @@
         WORLD_ASSETS,
         LEVELS,
         BONUS_DICTIONARY,
-        canSpellWithWheel
+        canSpellWithWheel,
+        getDailyChallenge,
+        dateKeyFromDate,
+        formatDateLabel,
+        MONTH_SHORT
     };
 })();

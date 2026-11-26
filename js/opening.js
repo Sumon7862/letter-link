@@ -9,7 +9,13 @@
 
     if (!opening || !playButton) return;
 
-    if (viewport) viewport.classList.add('is-booting');
+    // Viewport starts with is-booting in HTML; keep it until Play finishes boot.
+    if (viewport) {
+        viewport.classList.add('is-booting');
+        viewport.setAttribute('data-boot', '1');
+    }
+    opening.removeAttribute('hidden');
+    opening.setAttribute('aria-hidden', 'false');
     opening.classList.add('is-entering');
 
     let starting = false;
@@ -44,31 +50,27 @@
         if (ctaLabel) ctaLabel.textContent = 'Loading…';
         else playButton.textContent = 'Loading…';
 
-        opening.classList.remove('is-entering');
-        // Force style flush so leave transition always runs.
-        void opening.offsetWidth;
-        opening.classList.add('is-leaving');
-
         try {
-            const boot = (async () => {
-                if (typeof window.fitLetterLinkWorld === 'function') {
-                    window.fitLetterLinkWorld();
-                }
-                await window.runLetterLink();
-                if (typeof window.fitLetterLinkWorld === 'function') {
-                    window.fitLetterLinkWorld();
-                    window.setTimeout(window.fitLetterLinkWorld, 60);
-                }
-            })();
+            // Boot the game while splash stays fully opaque and viewport stays hidden.
+            if (typeof window.fitLetterLinkWorld === 'function') {
+                window.fitLetterLinkWorld();
+            }
+            await window.runLetterLink();
+            if (typeof window.fitLetterLinkWorld === 'function') {
+                window.fitLetterLinkWorld();
+                window.setTimeout(window.fitLetterLinkWorld, 60);
+            }
 
-            // Reveal game while opening is mid-fade for a soft crossfade.
-            await wait(220);
-            if (viewport) viewport.classList.remove('is-booting');
-            await Promise.all([
-                boot,
-                waitForTransition(opening, 780)
-            ]);
-            await wait(80);
+            if (viewport) {
+                viewport.classList.remove('is-booting');
+                viewport.removeAttribute('data-boot');
+            }
+
+            opening.classList.remove('is-entering');
+            void opening.offsetWidth;
+            opening.classList.add('is-leaving');
+            await waitForTransition(opening, 780);
+            await wait(40);
         } catch (error) {
             console.error('[Letter Link] Failed to start:', error);
             opening.classList.remove('is-leaving');
@@ -76,7 +78,10 @@
             if (ctaLabel) ctaLabel.textContent = 'Play';
             else playButton.textContent = 'Play';
             starting = false;
-            if (viewport) viewport.classList.add('is-booting');
+            if (viewport) {
+                viewport.classList.add('is-booting');
+                viewport.setAttribute('data-boot', '1');
+            }
             const title = document.getElementById('level-title');
             if (title) title.textContent = 'Load error — check console';
             return;

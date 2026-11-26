@@ -1,5 +1,6 @@
 /**
  * Standalone shim: progress → localStorage, assets → local files.
+ * STORAGE_KEY version bump only when the on-disk shape is intentionally incompatible.
  */
 (function () {
     const STORAGE_KEY = 'letter-link-progress-v1';
@@ -11,8 +12,19 @@
     }
 
     async function saveUserGameState(state) {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(state || {}));
-        return { success: true, userId: 'local', gameId: 'letter-link', state: state || {} };
+        try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(state || {}));
+            return { success: true, userId: 'local', gameId: 'letter-link', state: state || {} };
+        } catch (error) {
+            log(`Failed to save progress: ${error && error.message ? error.message : error}`);
+            return {
+                success: false,
+                userId: 'local',
+                gameId: 'letter-link',
+                state: state || {},
+                error: error && error.message ? error.message : 'storage_unavailable'
+            };
+        }
     }
 
     async function getUserGameState() {
@@ -21,16 +33,24 @@
             if (!raw) {
                 return { success: true, userId: 'local', gameId: 'letter-link', state: null };
             }
-            return { success: true, userId: 'local', gameId: 'letter-link', state: JSON.parse(raw) };
+            const parsed = JSON.parse(raw);
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+                throw new Error('Invalid save shape');
+            }
+            return { success: true, userId: 'local', gameId: 'letter-link', state: parsed };
         } catch (error) {
             log(`Corrupt save data cleared: ${error.message}`);
-            localStorage.removeItem(STORAGE_KEY);
+            try { localStorage.removeItem(STORAGE_KEY); } catch (_) { /* ignore */ }
             return { success: true, userId: 'local', gameId: 'letter-link', state: null };
         }
     }
 
     async function deleteUserGameState() {
-        localStorage.removeItem(STORAGE_KEY);
+        try {
+            localStorage.removeItem(STORAGE_KEY);
+        } catch (error) {
+            log(`Failed to delete progress: ${error && error.message ? error.message : error}`);
+        }
         return { success: true };
     }
 

@@ -1,19 +1,78 @@
 /*
  * Letter Link – wheel swipe, crossword fill, bonus words, coins, and 150 levels.
+ *
+ * Layout inside runLetterLink (keep behavior stable across refactors):
+ *   1) DOM + heat/economy config
+ *   2) Save / load / run-progress serialization
+ *   3) Crossword build + level apply
+ *   4) Input (pointer + keyboard) and docks/overlays
+ *   5) Completion, map, daily calendar
+ *   6) Canvas draw + RAF loop
  */
 async function runLetterLink() {
-    const cfg = window.gameConfig;
+    const cfg = window.gameConfig || {};
     const data = window.LetterLinkData;
     const lib = window.lib;
     const {
         WORLD_NAMES, WORLD_FALLBACKS, WORLD_ACCENTS, WORLD_ASSETS,
-        LEVELS, BONUS_DICTIONARY, canSpellWithWheel
+        LEVELS, BONUS_DICTIONARY,
+        getDailyChallenge, dateKeyFromDate, formatDateLabel, MONTH_SHORT
     } = data;
+
+    function cfgNumber(key, fallback) {
+        const value = Number(cfg[key]);
+        return Number.isFinite(value) ? value : fallback;
+    }
+
+    const STAGE_W = Math.max(1, cfgNumber('designWidth', 720));
+    const STAGE_H = Math.max(1, cfgNumber('designHeight', 1560));
+    const COMPLETION_DELAY_MS = Math.max(0, cfgNumber('completionOverlayDelayMs', 600));
+    const TOAST_MS = Math.max(400, cfgNumber('toastDurationMs', 1350));
+    const MAX_DT = Math.max(0.05, cfgNumber('maxFrameDeltaSeconds', 0.11));
+    const ORB_PULSE_MS = Math.max(30, cfgNumber('desktopOrbPulseMs', 90));
+
+    const bootOptions = window.LetterLinkBootOptions || {};
+    window.LetterLinkBootOptions = null;
+    let playMode = bootOptions.mode === 'daily' ? 'daily' : 'campaign';
+    let dailyChallenge = playMode === 'daily' && typeof getDailyChallenge === 'function'
+        ? getDailyChallenge()
+        : null;
+    const dailyCompletedKeys = new Set();
+    // metaKey (level number or YYYY-MM-DD) -> { main: string[], bonus: string[] }
+    const clearedRuns = new Map();
+    // runKey "L:12" / "D:2026-11-26" -> in-progress board words + coinsEarned + complete
+    const runProgress = new Map();
+    const dailyReward = Math.max(0, cfgNumber('dailyFirstClearReward', 75));
+    const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+    let gameStartedOn = typeof dateKeyFromDate === 'function' ? dateKeyFromDate() : '';
+    let wordsPanelMode = 'list';
+    let reviewReplayHandler = null;
+    // When true, captureRunProgress skips so level switches do not overwrite mid-restore.
+    let suppressRunCapture = false;
+    let pendingActivePlay = null;
+    let calendarView = (() => {
+        const now = new Date();
+        return { year: now.getFullYear(), month: now.getMonth() };
+    })();
 
     const canvas = document.getElementById('game-canvas');
     const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true }) || canvas.getContext('2d');
+    if (ctx) {
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'low';
+    }
+    const ua = navigator.userAgent || '';
     const lowPowerDevice = (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4)
         || (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);
+    // Prefer cooler thermals on phones / Capacitor Android — biggest heat wins live here.
+    const heatSave = lowPowerDevice
+        || /Android|iPhone|iPad|iPod|Mobile/i.test(ua)
+        || (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches)
+        || Boolean(window.Capacitor);
+    const targetFrameMs = heatSave
+        ? Math.max(16, cfgNumber('heatSaveFrameMs', 33.5))
+        : Math.max(8, cfgNumber('desktopFrameMs', 16.75));
+    const useCanvasShadows = !heatSave;
     const preview = document.getElementById('word-preview');
     const completionOverlay = document.getElementById('completion-overlay');
     const coinCountEl = document.getElementById('coin-count');
@@ -39,6 +98,7 @@ async function runLetterLink() {
     const masterVolumeValue = document.getElementById('master-volume-value');
     const sfxVolumeValue = document.getElementById('sfx-volume-value');
     const resetProgressButton = document.getElementById('reset-progress-button');
+    const privacyPolicyButton = document.getElementById('privacy-policy-button');
     const resetConfirmation = document.getElementById('reset-confirmation');
     const confirmResetButton = document.getElementById('confirm-reset-button');
     const cancelResetButton = document.getElementById('cancel-reset-button');
@@ -50,7 +110,9 @@ async function runLetterLink() {
     const bonusWordsCard = document.getElementById('bonus-words-card');
     const wordsPanelOverlay = document.getElementById('words-panel-overlay');
     const wordsPanelTitle = document.getElementById('words-panel-title');
+    const wordsPanelSub = document.getElementById('words-panel-sub');
     const wordsPanelList = document.getElementById('words-panel-list');
+    const wordsPanelReplay = document.getElementById('words-panel-replay');
     const closeWordsPanel = document.getElementById('close-words-panel');
     const meaningOverlay = document.getElementById('meaning-overlay');
     const meaningWordEl = document.getElementById('meaning-word');
@@ -58,6 +120,7 @@ async function runLetterLink() {
     const meaningPhoneticEl = document.getElementById('meaning-phonetic');
     const meaningBodyEl = document.getElementById('meaning-body');
     const closeMeaningButton = document.getElementById('close-meaning-button');
+    const dailyCalendarOverlay = document.getElementById('daily-calendar-overlay');
     let openWordsKind = 'main';
 
     function wheelScale() { return (cfg.wheelSize || 100) / 100; }
@@ -75,18 +138,33 @@ async function runLetterLink() {
     const learnedBonus = new Map();
     const configuredStartingCoins = Number(cfg.startingCoins);
     const initialCoins = Number.isFinite(configuredStartingCoins) && configuredStartingCoins >= 0 ? configuredStartingCoins : 100;
-    const bonusReward = Math.max(1, Number(cfg.bonusCoinReward) || 1);
+    function wordCoinReward(word) {
+        return Math.max(1, String(word || '').length);
+    }
+    function awardWordCoins(word) {
+        const amount = wordCoinReward(word);
+        coins += amount;
+        coinsEarnedThisLevel += amount;
+        updateCoins();
+        return amount;
+    }
     const configuredHintCost = Number(cfg.hintCost);
     const configuredRevealCost = Number(cfg.revealCost);
     const hintCost = Number.isFinite(configuredHintCost) ? Math.max(0, configuredHintCost) : 25;
     const revealCost = Number.isFinite(configuredRevealCost) ? Math.max(0, configuredRevealCost) : 75;
     hintCostLabel.textContent = String(hintCost);
     revealCostLabel.textContent = String(revealCost);
-    const levelCompletionReward = 10;
+    const levelCompletionReward = Math.max(0, cfgNumber('levelClearReward', 10));
     let coins = initialCoins;
     let masterVolume = Math.max(0, Math.min(100, Number.isFinite(Number(cfg.masterVolume)) ? Number(cfg.masterVolume) : 80)) / 100;
     let sfxVolume = Math.max(0, Math.min(100, Number.isFinite(Number(cfg.sfxVolume)) ? Number(cfg.sfxVolume) : 80)) / 100;
+    let hapticsEnabled = cfg.enableHaptics !== false;
     let tutorialDismissed = false;
+
+    function haptic(pattern) {
+        if (!hapticsEnabled || typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
+        try { navigator.vibrate(pattern); } catch (_) { /* ignore */ }
+    }
     let audioPreferenceSaveTimer = null;
     let fadeAlpha = 0, fadeDirection = 0;
     const letterVisualScales = [];
@@ -109,14 +187,93 @@ async function runLetterLink() {
     let highestUnlockedLevel = 1;
     let wordRows = [];
     let layoutDirty = true;
+    let sceneDirty = true;
+    let letterPosDirty = true;
+    let lastDrawnShuffle = NaN;
     coinCountEl.textContent = String(coins);
     levelTitle.textContent = String(currentLevel);
 
+    function normalizeLearnedMeta(meta) {
+        if (typeof meta === 'string' && DATE_KEY_RE.test(meta)) return meta;
+        const lvl = Number(meta);
+        return Number.isFinite(lvl) && lvl >= 1 ? Math.min(150, lvl) : 1;
+    }
+
+    function learningMetaKey() {
+        if (playMode === 'daily' && dailyChallenge && dailyChallenge.dateKey) {
+            return dailyChallenge.dateKey;
+        }
+        return currentLevel;
+    }
+
+    function isDateMeta(meta) {
+        return typeof meta === 'string' && DATE_KEY_RE.test(meta);
+    }
+
+    function isCurrentMeta(meta) {
+        if (playMode === 'daily' && dailyChallenge && dailyChallenge.dateKey) {
+            return String(meta) === dailyChallenge.dateKey;
+        }
+        return Number(meta) === currentLevel;
+    }
+
+    function formatDateGroupLabel(key) {
+        if (typeof formatDateLabel === 'function') {
+            return `Daily · ${formatDateLabel(key)}`;
+        }
+        const parts = String(key).split('-');
+        if (parts.length !== 3) return `Daily · ${key}`;
+        const months = MONTH_SHORT || ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+        const y = parts[0];
+        const m = months[Number(parts[1]) - 1] || parts[1];
+        const d = String(Number(parts[2]));
+        return `Daily · ${d} ${m} ${y}`;
+    }
+
+    function metaKeyToken(meta) {
+        const normalized = normalizeLearnedMeta(meta);
+        return isDateMeta(normalized) ? normalized : `L:${normalized}`;
+    }
+
+    function rememberLearned(map, word, meta) {
+        const key = String(word || '').toUpperCase();
+        if (!/^[A-Z]+$/.test(key)) return false;
+        const value = normalizeLearnedMeta(meta ?? learningMetaKey());
+        let bucket = map.get(key);
+        if (!(bucket instanceof Map)) {
+            // Migrate legacy single-meta entries
+            if (bucket != null && !(bucket instanceof Map)) {
+                const legacy = normalizeLearnedMeta(bucket);
+                bucket = new Map([[metaKeyToken(legacy), legacy]]);
+            } else {
+                bucket = new Map();
+            }
+            map.set(key, bucket);
+        }
+        const token = metaKeyToken(value);
+        if (bucket.has(token)) return false;
+        bucket.set(token, value);
+        return true;
+    }
+
+    function eachLearnedMeta(map, fn) {
+        map.forEach((bucket, word) => {
+            if (bucket instanceof Map) {
+                bucket.forEach(meta => fn(word, meta));
+                return;
+            }
+            if (bucket != null) fn(word, normalizeLearnedMeta(bucket));
+        });
+    }
+
     function serializeLearned(map) {
-        return [...map.entries()]
-            .sort((a, b) => a[0].localeCompare(b[0]))
-            .slice(0, 800)
-            .map(([word, level]) => ({ word, level: Number(level) || 1 }));
+        const rows = [];
+        eachLearnedMeta(map, (word, meta) => {
+            rows.push({ word, level: normalizeLearnedMeta(meta) });
+        });
+        return rows
+            .sort((a, b) => a.word.localeCompare(b.word) || String(a.level).localeCompare(String(b.level)))
+            .slice(0, 1200);
     }
 
     function hydrateLearned(map, raw) {
@@ -124,12 +281,11 @@ async function runLetterLink() {
         if (Array.isArray(raw)) {
             raw.forEach(item => {
                 if (typeof item === 'string' && /^[A-Za-z]+$/.test(item)) {
-                    map.set(item.toUpperCase(), 1);
+                    rememberLearned(map, item, 1);
                     return;
                 }
                 if (item && typeof item.word === 'string' && /^[A-Za-z]+$/.test(item.word)) {
-                    const lvl = Number(item.level);
-                    map.set(item.word.toUpperCase(), Number.isFinite(lvl) && lvl >= 1 ? Math.min(150, lvl) : 1);
+                    rememberLearned(map, item.word, item.level);
                 }
             });
             return;
@@ -137,28 +293,252 @@ async function runLetterLink() {
         if (raw && typeof raw === 'object') {
             Object.keys(raw).forEach(word => {
                 if (/^[A-Za-z]+$/.test(word)) {
-                    const lvl = Number(raw[word]);
-                    map.set(word.toUpperCase(), Number.isFinite(lvl) && lvl >= 1 ? Math.min(150, lvl) : 1);
+                    rememberLearned(map, word, raw[word]);
                 }
             });
         }
     }
 
-    async function saveProgress() {
-        try {
-            await lib.saveUserGameState({
-                currentLevel,
-                highestUnlockedLevel,
-                coins,
-                masterVolume,
-                sfxVolume,
-                learnedMain: serializeLearned(learnedMain),
-                learnedBonus: serializeLearned(learnedBonus)
+    function hydrateDailyCompleted(raw, legacyKey) {
+        dailyCompletedKeys.clear();
+        if (Array.isArray(raw)) {
+            raw.forEach(key => {
+                if (typeof key === 'string' && DATE_KEY_RE.test(key)) dailyCompletedKeys.add(key);
             });
-            lib.log('Progress saved successfully');
-        } catch (error) {
-            lib.log(`Failed to save progress: ${error.message}`);
         }
+        if (typeof legacyKey === 'string' && DATE_KEY_RE.test(legacyKey)) {
+            dailyCompletedKeys.add(legacyKey);
+        }
+    }
+
+    function normalizeClearKey(key) {
+        if (typeof key === 'string' && DATE_KEY_RE.test(key)) return key;
+        const lvl = Number(key);
+        return Number.isFinite(lvl) && lvl >= 1 ? String(Math.min(150, lvl)) : '';
+    }
+
+    function rememberClearedRun(key, mainWords, bonusList) {
+        const clearKey = normalizeClearKey(key);
+        if (!clearKey) return;
+        const main = [...new Set((mainWords || []).map(w => String(w).toUpperCase()).filter(Boolean))].sort();
+        const bonus = [...new Set((bonusList || []).map(w => String(w).toUpperCase()).filter(Boolean))].sort();
+        clearedRuns.set(clearKey, { main, bonus });
+    }
+
+    function serializeClearedRuns() {
+        return [...clearedRuns.entries()]
+            .sort((a, b) => a[0].localeCompare(b[0]))
+            .slice(0, 400)
+            .map(([key, value]) => ({
+                key,
+                main: (value.main || []).slice(0, 40),
+                bonus: (value.bonus || []).slice(0, 40)
+            }));
+    }
+
+    function hydrateClearedRuns(raw) {
+        clearedRuns.clear();
+        if (!Array.isArray(raw)) return;
+        raw.forEach(item => {
+            if (!item || typeof item.key !== 'string') return;
+            const key = normalizeClearKey(item.key);
+            if (!key) return;
+            const main = Array.isArray(item.main) ? item.main : [];
+            const bonus = Array.isArray(item.bonus) ? item.bonus : [];
+            rememberClearedRun(key, main, bonus);
+        });
+    }
+
+    function wordsForMeta(map, meta) {
+        const want = isDateMeta(meta) ? meta : Number(meta);
+        const out = [];
+        eachLearnedMeta(map, (word, stored) => {
+            if (isDateMeta(meta)) {
+                if (stored === meta) out.push(word);
+            } else if (Number(stored) === want) {
+                out.push(word);
+            }
+        });
+        return out.sort();
+    }
+
+    function resolveClearedWords(meta) {
+        const key = normalizeClearKey(meta);
+        const snap = key && clearedRuns.get(key);
+        if (snap && (snap.main.length || snap.bonus.length)) {
+            return { main: snap.main.slice(), bonus: snap.bonus.slice() };
+        }
+        let main = wordsForMeta(learnedMain, meta);
+        let bonus = wordsForMeta(learnedBonus, meta);
+        if (!main.length && !isDateMeta(meta)) {
+            const level = Number(meta);
+            const def = LEVELS[level - 1];
+            if (def && Array.isArray(def.words)) main = def.words.slice().sort();
+        }
+        if (!main.length && isDateMeta(meta) && typeof getDailyChallenge === 'function') {
+            const [y, m, d] = String(meta).split('-').map(Number);
+            const pack = getDailyChallenge(new Date(y, m - 1, d));
+            if (pack && Array.isArray(pack.words)) main = pack.words.slice().sort();
+        }
+        return { main, bonus };
+    }
+
+    function isLevelCompleted(level) {
+        return level < highestUnlockedLevel || (level === 150 && highestUnlockedLevel >= 150 && (
+            levelComplete && currentLevel === 150 || clearedRuns.has('150')
+        ));
+    }
+
+    function currentRunKey() {
+        if (playMode === 'daily' && dailyChallenge && dailyChallenge.dateKey) {
+            return `D:${dailyChallenge.dateKey}`;
+        }
+        return `L:${currentLevel}`;
+    }
+
+    function serializeRunProgress() {
+        return [...runProgress.entries()]
+            .sort((a, b) => a[0].localeCompare(b[0]))
+            .slice(0, 220)
+            .map(([key, value]) => ({
+                key,
+                found: (value.found || []).slice(0, 40),
+                bonus: (value.bonus || []).slice(0, 40),
+                coinsEarned: Number(value.coinsEarned) || 0,
+                complete: Boolean(value.complete)
+            }));
+    }
+
+    function hydrateRunProgress(raw) {
+        runProgress.clear();
+        if (!Array.isArray(raw)) return;
+        raw.forEach(item => {
+            if (!item || typeof item.key !== 'string') return;
+            if (!/^L:\d{1,3}$/.test(item.key) && !/^D:\d{4}-\d{2}-\d{2}$/.test(item.key)) return;
+            const found = Array.isArray(item.found)
+                ? item.found.map(w => String(w).toUpperCase()).filter(w => /^[A-Z]+$/.test(w))
+                : [];
+            const bonus = Array.isArray(item.bonus)
+                ? item.bonus.map(w => String(w).toUpperCase()).filter(w => /^[A-Z]+$/.test(w))
+                : [];
+            runProgress.set(item.key, {
+                found: [...new Set(found)],
+                bonus: [...new Set(bonus)],
+                coinsEarned: Math.max(0, Number(item.coinsEarned) || 0),
+                complete: Boolean(item.complete)
+            });
+        });
+    }
+
+    function captureRunProgress() {
+        if (suppressRunCapture || !wordRows.length) return;
+        const key = currentRunKey();
+        runProgress.set(key, {
+            found: [...foundWords],
+            bonus: [...bonusWords],
+            coinsEarned: coinsEarnedThisLevel,
+            complete: Boolean(levelComplete)
+        });
+    }
+
+    function applyFoundWordsQuiet(words) {
+        (words || []).forEach(word => {
+            const row = wordRows.find(r => r.word === word);
+            if (!row) return;
+            row.letters.forEach(letter => {
+                const linked = letter.sharedGroup || [letter];
+                linked.forEach(cell => {
+                    cell.filled = true;
+                    cell.animating = false;
+                    cell.animT = 1;
+                    cell.fly = null;
+                });
+            });
+            row.filled = true;
+            foundWords.add(word);
+            rememberLearned(learnedMain, word, learningMetaKey());
+        });
+    }
+
+    function restoreRunProgress() {
+        const key = currentRunKey();
+        const saved = runProgress.get(key);
+        if (!saved) return;
+        // Completed runs stay available for review; intentional replay (fresh) starts empty.
+        // Soft-lock fix: callers must invoke resumeCompletionIfNeeded() after restore when
+        // every row is filled but complete was not yet persisted.
+        if (saved.complete) return;
+        applyFoundWordsQuiet(saved.found);
+        (saved.bonus || []).forEach(word => {
+            bonusWords.add(word);
+            rememberLearned(learnedBonus, word, learningMetaKey());
+        });
+        coinsEarnedThisLevel = Math.max(0, Number(saved.coinsEarned) || 0);
+        renderWordsCard();
+    }
+
+    function serializeActivePlay() {
+        return {
+            mode: playMode === 'daily' ? 'daily' : 'campaign',
+            level: currentLevel,
+            dateKey: playMode === 'daily' && dailyChallenge ? dailyChallenge.dateKey : null,
+            levelComplete: Boolean(levelComplete)
+        };
+    }
+
+    function ensureGameStartedOn() {
+        if (!gameStartedOn && typeof dateKeyFromDate === 'function') {
+            gameStartedOn = dateKeyFromDate();
+        }
+        return gameStartedOn;
+    }
+
+    function monthIndex(year, month) {
+        return year * 12 + month;
+    }
+
+    let saveInFlight = null;
+    let saveQueued = false;
+
+    async function saveProgress() {
+        // Coalesce overlapping saves so the last in-memory snapshot always wins.
+        if (saveInFlight) {
+            saveQueued = true;
+            return saveInFlight;
+        }
+        saveInFlight = (async () => {
+            do {
+                saveQueued = false;
+                try {
+                    ensureGameStartedOn();
+                    captureRunProgress();
+                    const result = await lib.saveUserGameState({
+                        currentLevel,
+                        highestUnlockedLevel,
+                        coins,
+                        masterVolume,
+                        sfxVolume,
+                        hapticsEnabled,
+                        gameStartedOn,
+                        dailyCompletedKeys: [...dailyCompletedKeys].sort(),
+                        clearedRuns: serializeClearedRuns(),
+                        runProgress: serializeRunProgress(),
+                        activePlay: serializeActivePlay(),
+                        learnedMain: serializeLearned(learnedMain),
+                        learnedBonus: serializeLearned(learnedBonus)
+                    });
+                    if (result && result.success === false) {
+                        lib.log(`Failed to save progress: ${result.error || 'storage_unavailable'}`);
+                    } else {
+                        lib.log('Progress saved successfully');
+                    }
+                } catch (error) {
+                    lib.log(`Failed to save progress: ${error.message}`);
+                }
+            } while (saveQueued);
+            saveInFlight = null;
+        })();
+        return saveInFlight;
     }
 
     async function loadProgress() {
@@ -182,16 +562,35 @@ async function runLetterLink() {
                 if (typeof state.sfxVolume === 'number' && state.sfxVolume >= 0 && state.sfxVolume <= 1) {
                     sfxVolume = state.sfxVolume;
                 }
+                if (typeof state.hapticsEnabled === 'boolean') {
+                    hapticsEnabled = state.hapticsEnabled;
+                }
+                hydrateDailyCompleted(state.dailyCompletedKeys, state.dailyCompletedKey);
+                hydrateClearedRuns(state.clearedRuns);
+                hydrateRunProgress(state.runProgress);
+                if (state.activePlay && typeof state.activePlay === 'object') {
+                    pendingActivePlay = state.activePlay;
+                }
+                if (typeof state.gameStartedOn === 'string' && DATE_KEY_RE.test(state.gameStartedOn)) {
+                    gameStartedOn = state.gameStartedOn;
+                } else {
+                    const earliestDaily = [...dailyCompletedKeys].sort()[0];
+                    gameStartedOn = (earliestDaily && DATE_KEY_RE.test(earliestDaily))
+                        ? earliestDaily
+                        : (typeof dateKeyFromDate === 'function' ? dateKeyFromDate() : gameStartedOn);
+                }
                 hydrateLearned(learnedMain, state.learnedMain);
                 hydrateLearned(learnedBonus, state.learnedBonus);
-                levelTitle.textContent = String(currentLevel);
+                if (playMode !== 'daily') levelTitle.textContent = String(currentLevel);
                 lib.log(`Progress loaded: Level ${currentLevel}, Coins ${coins}, Words ${learnedMain.size}/${learnedBonus.size}`);
             } else {
+                gameStartedOn = typeof dateKeyFromDate === 'function' ? dateKeyFromDate() : gameStartedOn;
                 lib.log('No saved progress found, starting fresh');
             }
         } catch (error) {
             lib.log(`Failed to load progress: ${error.message}`);
         }
+        ensureGameStartedOn();
     }
 
     async function resetProgress() {
@@ -210,12 +609,20 @@ async function runLetterLink() {
         currentLevel = 1;
         highestUnlockedLevel = 1;
         coins = initialCoins;
+        dailyCompletedKeys.clear();
+        clearedRuns.clear();
+        runProgress.clear();
+        pendingActivePlay = null;
+        gameStartedOn = typeof dateKeyFromDate === 'function' ? dateKeyFromDate() : gameStartedOn;
+        playMode = 'campaign';
+        dailyChallenge = null;
         learnedMain.clear();
         learnedBonus.clear();
         const configMasterVol = Number(cfg.masterVolume);
         const configSfxVol = Number(cfg.sfxVolume);
         masterVolume = Math.max(0, Math.min(100, Number.isFinite(configMasterVol) ? configMasterVol : 80)) / 100;
         sfxVolume = Math.max(0, Math.min(100, Number.isFinite(configSfxVol) ? configSfxVol : 80)) / 100;
+        hapticsEnabled = cfg.enableHaptics !== false;
 
         coinCountEl.textContent = String(coins);
         levelTitle.textContent = String(currentLevel);
@@ -225,8 +632,10 @@ async function runLetterLink() {
         showTutorialForLevel();
         completionOverlay.classList.remove('show');
         mapOverlay.classList.remove('show');
+        if (typeof closeDailyCalendar === 'function') closeDailyCalendar();
         renderLevelMap();
         renderWordsCard();
+        if (typeof syncDailyCard === 'function') syncDailyCard();
         showToast('Progress reset!');
         await saveProgress();
         lib.log('Progress reset to defaults');
@@ -236,38 +645,104 @@ async function runLetterLink() {
 
     const worldImageCache = Object.create(null);
     const worldImageReady = Object.create(null);
-    Object.values(WORLD_ASSETS).forEach(id => {
+    const LEVEL_BACKGROUND_ASSETS = [
+        'forest_background','beach_background','desert_background','snow_background','city_background',
+        'space_background','meadow_background','garden_background','mountain_background','lake_background',
+        'jungle_background','cave_background','volcano_background','ocean_background','arctic_background',
+        'canyon_background'
+    ];
+    function preloadWorldImage(id) {
+        if (!id || worldImageCache[id]) return;
         const info = lib.getAsset(id);
         if (!info || !info.url) return;
         const img = new Image();
-        img.onload = () => { worldImageReady[id] = true; };
+        img.onload = () => {
+            worldImageReady[id] = true;
+            bgCacheKey = '';
+            sceneDirty = true;
+            if (typeof startLoop === 'function') startLoop();
+        };
+        img.onerror = () => { worldImageReady[id] = false; };
         img.src = info.url;
         worldImageCache[id] = img;
-    });
+    }
 
-    function worldIndex(level) { return Math.min(14, Math.max(0, Math.floor((level - 1) / 10))); }
+    function levelBackgroundStyle(level) {
+        const n = Math.max(1, Math.min(150, level)) - 1;
+        return {
+            assetId: LEVEL_BACKGROUND_ASSETS[n % LEVEL_BACKGROUND_ASSETS.length],
+            tint: (n * 53 + 18) % 360
+        };
+    }
+
+    // Boot: only current (+ neighbor) backgrounds — not all 16 (~600KB+) at once.
+    function prefetchLevelBackgrounds(level) {
+        const ids = [];
+        const push = (id) => { if (id && ids.indexOf(id) < 0) ids.push(id); };
+        push(levelBackgroundStyle(level).assetId);
+        const wi = Math.min(14, Math.max(0, Math.floor((Math.max(1, level) - 1) / 10)));
+        if (wi > 0) push(LEVEL_BACKGROUND_ASSETS[wi - 1]);
+        if (wi < 14) push(LEVEL_BACKGROUND_ASSETS[wi + 1]);
+        const wName = WORLD_NAMES[worldIndex(level)];
+        if (wName && WORLD_ASSETS[wName]) push(WORLD_ASSETS[wName]);
+        for (let i = 0; i < ids.length; i++) preloadWorldImage(ids[i]);
+    }
+
+    function worldIndex(level) {
+        if (playMode === 'daily' && dailyChallenge && dailyChallenge.dateKey) {
+            let h = 0;
+            for (let i = 0; i < dailyChallenge.dateKey.length; i++) h = (h + dailyChallenge.dateKey.charCodeAt(i) * (i + 3)) % 15;
+            return h;
+        }
+        return Math.min(14, Math.max(0, Math.floor((level - 1) / 10)));
+    }
     function worldName(level) { return WORLD_NAMES[worldIndex(level)]; }
+
+    let accentCacheKey = '';
+    let accentCacheValue = '';
+    const accentRgbaCache = Object.create(null);
+    function invalidateAccentCache() {
+        accentCacheKey = '';
+        accentCacheValue = '';
+        for (const k of Object.keys(accentRgbaCache)) delete accentRgbaCache[k];
+    }
     function accentColor() {
+        const key = playMode === 'daily' && dailyChallenge
+            ? `d:${dailyChallenge.dateKey}`
+            : `c:${currentLevel}`;
+        if (key === accentCacheKey && accentCacheValue) return accentCacheValue;
         const world = worldName(currentLevel).toLowerCase();
         const custom = cfg.worldAccentColors && cfg.worldAccentColors[world];
-        if (typeof custom === 'string') return custom;
-        return typeof cfg.accentColor === 'string' && currentLevel <= 10 ? cfg.accentColor : WORLD_ACCENTS[worldIndex(currentLevel)];
+        const value = typeof custom === 'string'
+            ? custom
+            : (typeof cfg.accentColor === 'string' && currentLevel <= 10 ? cfg.accentColor : WORLD_ACCENTS[worldIndex(currentLevel)]);
+        accentCacheKey = key;
+        accentCacheValue = value;
+        return value;
     }
     function accentRgba(alpha) {
+        const a = Math.round(alpha * 1000) / 1000;
+        const cacheKey = `${accentColor()}|${a}`;
+        const hit = accentRgbaCache[cacheKey];
+        if (hit) return hit;
         const hex = accentColor().replace('#', '');
         const normalized = hex.length === 3 ? hex.split('').map(c => c + c).join('') : hex;
         const value = parseInt(normalized, 16);
-        if (!Number.isFinite(value)) return `rgba(76,175,80,${alpha})`;
-        return `rgba(${(value >> 16) & 255},${(value >> 8) & 255},${value & 255},${alpha})`;
+        const out = !Number.isFinite(value)
+            ? `rgba(76,175,80,${a})`
+            : `rgba(${(value >> 16) & 255},${(value >> 8) & 255},${value & 255},${a})`;
+        accentRgbaCache[cacheKey] = out;
+        return out;
     }
 
     const AudioContextClass = window.AudioContext || window.webkitAudioContext;
     const audioCtx = AudioContextClass ? new AudioContextClass() : null;
     const soundBuffers = Object.create(null);
+    const AUDIO_ASSET_IDS = ['pop_sfx', 'connection_tone', 'invalid_sfx', 'bonus_sfx', 'complete_sfx', 'hint_sfx', 'shuffle_sfx'];
 
     function cacheAudioAsset(id) {
         const info = lib.getAsset(id);
-        if (!audioCtx || !info || !info.url) return;
+        if (!audioCtx || !info || !info.url || soundBuffers[id]) return;
         fetch(info.url)
             .then(response => {
                 if (!response.ok) throw new Error('Audio asset unavailable');
@@ -277,7 +752,18 @@ async function runLetterLink() {
             .then(buffer => { soundBuffers[id] = buffer; })
             .catch(() => {});
     }
-    ['pop_sfx', 'invalid_sfx', 'bonus_sfx', 'complete_sfx', 'hint_sfx', 'connection_tone', 'shuffle_sfx'].forEach(cacheAudioAsset);
+    // Decode the two most-used SFX first; stagger the rest to cut Play-boot decode spikes.
+    cacheAudioAsset(AUDIO_ASSET_IDS[0]);
+    cacheAudioAsset(AUDIO_ASSET_IDS[1]);
+    let audioPrefetchIdx = 2;
+    function prefetchNextAudio() {
+        if (audioPrefetchIdx >= AUDIO_ASSET_IDS.length) return;
+        cacheAudioAsset(AUDIO_ASSET_IDS[audioPrefetchIdx++]);
+        if (audioPrefetchIdx < AUDIO_ASSET_IDS.length) {
+            setTimeout(prefetchNextAudio, 140);
+        }
+    }
+    setTimeout(prefetchNextAudio, 350);
 
     function playAssetSound(id, fallback) {
         if (!audioCtx) return;
@@ -463,90 +949,110 @@ async function runLetterLink() {
         layoutDirty = true;
     }
 
-    function validateLevelLibrary() {
-        for (let i = 0; i < LEVELS.length; i++) {
-            const level = LEVELS[i];
-            if (!level || !Array.isArray(level.letters) || !Array.isArray(level.words) || !level.words.length) {
-                throw new Error(`Invalid level data at ${i + 1}`);
-            }
-            for (const word of level.words) {
-                if (!canSpellWithWheel(word, level.letters)) {
-                    throw new Error(`Level ${i + 1} word ${word} cannot be made from its wheel`);
-                }
-            }
-            const layout = buildCrossword(level.words);
-            if (!layout.words.length || !layout.grid.size) {
-                throw new Error(`Empty crossword at level ${i + 1}`);
-            }
-            for (const [key, cell] of layout.grid) {
-                if (!/^[A-Z]$/.test(cell.char)) throw new Error(`Invalid crossword cell ${key} in level ${i + 1}`);
-            }
-            for (const placement of layout.placements) {
-                for (let n = 0; n < placement.word.length; n++) {
-                    const key = cellKey(
-                        placement.x + (placement.orientation === 'H' ? n : 0),
-                        placement.y + (placement.orientation === 'V' ? n : 0)
-                    );
-                    if (!layout.grid.has(key) || layout.grid.get(key).char !== placement.word[n]) {
-                        throw new Error(`Broken crossword placement at level ${i + 1}: ${placement.word}`);
-                    }
-                }
-            }
-        }
-    }
-
-    validateLevelLibrary();
+    // Full library validation lives in scripts/smoke-test.js — avoid building
+    // 150 crosswords on every Play boot (Phase 1 B3).
 
     function applyLevelDefinition(level) {
-        const dataLevel = LEVELS[Math.max(0, Math.min(149, level - 1))];
+        let dataLevel;
+        if (playMode === 'daily' && dailyChallenge) {
+            dataLevel = dailyChallenge;
+        } else {
+            dataLevel = LEVELS[Math.max(0, Math.min(149, level - 1))];
+        }
         LETTERS = dataLevel.letters.slice();
         ANSWERS = dataLevel.words.slice().sort((a, b) => a.length - b.length || a.localeCompare(b));
+        // Crossword may drop a few non-crossing words; keep only what fits so the board is solvable.
         buildWordRows();
+        if (wordRows.length && wordRows.length < ANSWERS.length) {
+            ANSWERS = wordRows.map(r => r.word);
+        }
         computeBoxLayout();
         computeLetterPositions();
         letterVisualScales.length = 0;
-        levelTitle.textContent = String(level);
-        levelTitle.title = `Level ${level} · ${worldName(level)}`;
+        const mapModeLabel = mapButton
+            ? [...mapButton.querySelectorAll('small')].find(el => el.id !== 'level-title')
+            : null;
+        if (playMode === 'daily' && dailyChallenge) {
+            const key = dailyChallenge.dateKey || '';
+            const dayNum = Number(String(key).slice(-2)) || 1;
+            const mon = (MONTH_SHORT && MONTH_SHORT[Number(String(key).slice(5, 7)) - 1]) || '';
+            levelTitle.textContent = mon ? `${dayNum} ${mon}` : String(dayNum);
+            levelTitle.title = `Daily Challenge · ${dailyChallenge.dateLabel || key} · ${ANSWERS.length} words`;
+            if (mapModeLabel) mapModeLabel.textContent = 'DAILY';
+        } else {
+            levelTitle.textContent = String(level);
+            levelTitle.title = `Level ${level} · ${worldName(level)}`;
+            if (mapModeLabel) mapModeLabel.textContent = 'LEVEL';
+        }
+        if (typeof syncDailyCard === 'function') syncDailyCard();
+        invalidateAccentCache();
         completionHeading.style.color = accentColor();
         nextLevelButton.style.background = accentColor();
+        bgCacheKey = '';
+        letterPosDirty = true;
+        sceneDirty = true;
+        prefetchLevelBackgrounds(playMode === 'daily' ? currentLevel : level);
     }
 
-    const WHEEL_CX = 360;
-    const WHEEL_CY = 1160;
+    const WHEEL_CX = STAGE_W * 0.5;
+    const WHEEL_CY = STAGE_H * (1160 / 1560);
     function wheelRadius() { return 160 * wheelScale(); }
     function letterRadius() { return 42 * wheelScale(); }
 
     function computeLetterPositions() {
         const r = wheelRadius();
-        letterPositions = LETTERS.map((_, i) => {
-            const angle = -Math.PI / 2 + shuffleRotation + (2 * Math.PI * i) / LETTERS.length;
-            return { x: WHEEL_CX + r * Math.cos(angle), y: WHEEL_CY + r * Math.sin(angle) };
-        });
+        const n = LETTERS.length;
+        if (letterPositions.length !== n) {
+            letterPositions.length = n;
+            for (let i = 0; i < n; i++) {
+                if (!letterPositions[i]) letterPositions[i] = { x: 0, y: 0 };
+            }
+        }
+        for (let i = 0; i < n; i++) {
+            const angle = -Math.PI / 2 + shuffleRotation + (2 * Math.PI * i) / n;
+            const lp = letterPositions[i];
+            lp.x = WHEEL_CX + r * Math.cos(angle);
+            lp.y = WHEEL_CY + r * Math.sin(angle);
+        }
+        letterPosDirty = false;
+        lastDrawnShuffle = shuffleRotation;
     }
 
     function computeBoxLayout() {
         if (!wordRows.length) return;
-        const cells = wordRows.flatMap(row => row.letters);
-        const minX = Math.min(...cells.map(l => l.cellX));
-        const maxX = Math.max(...cells.map(l => l.cellX));
-        const minY = Math.min(...cells.map(l => l.cellY));
-        const maxY = Math.max(...cells.map(l => l.cellY));
+        let minX = Infinity;
+        let maxX = -Infinity;
+        let minY = Infinity;
+        let maxY = -Infinity;
+        for (let ri = 0; ri < wordRows.length; ri++) {
+            const letters = wordRows[ri].letters;
+            for (let li = 0; li < letters.length; li++) {
+                const l = letters[li];
+                if (l.cellX < minX) minX = l.cellX;
+                if (l.cellX > maxX) maxX = l.cellX;
+                if (l.cellY < minY) minY = l.cellY;
+                if (l.cellY > maxY) maxY = l.cellY;
+            }
+        }
         const cols = maxX - minX + 1;
         const rows = maxY - minY + 1;
         const gap = Math.max(3, Math.min(7, Math.round(boxSizeBase() * .08)));
-        const boardTop = 220;
-        const boardHeight = 480;
-        const maxTileWidth = (660 - gap * (cols - 1)) / cols;
+        const boardTop = playMode === 'daily' ? 170 : 220;
+        const boardHeight = playMode === 'daily' ? 580 : 480;
+        const maxTileWidth = ((STAGE_W - 60) - gap * (cols - 1)) / cols;
         const maxTileHeight = (boardHeight - gap * (rows - 1)) / rows;
         const bsz = Math.max(10, Math.min(boxSizeBase(), maxTileWidth, maxTileHeight));
         const gridW = cols * bsz + (cols - 1) * gap;
         const gridH = rows * bsz + (rows - 1) * gap;
-        const left = (720 - gridW) / 2;
+        const left = (STAGE_W - gridW) / 2;
         const top = boardTop + (boardHeight - gridH) / 2;
-        for (const row of wordRows) {
-            for (const l of row.letters) {
-                l.x = left + (l.cellX - minX) * (bsz + gap);
-                l.y = top + (l.cellY - minY) * (bsz + gap);
+        const step = bsz + gap;
+        for (let ri = 0; ri < wordRows.length; ri++) {
+            const letters = wordRows[ri].letters;
+            for (let li = 0; li < letters.length; li++) {
+                const l = letters[li];
+                l.x = left + (l.cellX - minX) * step;
+                l.y = top + (l.cellY - minY) * step;
                 l.w = bsz;
                 l.h = bsz;
             }
@@ -571,14 +1077,35 @@ async function runLetterLink() {
 
     function currentWord() { return selectedIndices.map(i => LETTERS[i]).join(''); }
 
+    let canvasRect = null;
+    let canvasScaleX = 1;
+    let canvasScaleY = 1;
+    function refreshCanvasMetrics() {
+        canvasRect = canvas.getBoundingClientRect();
+        const w = Math.max(1, canvasRect.width);
+        const h = Math.max(1, canvasRect.height);
+        canvasScaleX = STAGE_W / w;
+        canvasScaleY = STAGE_H / h;
+    }
+    refreshCanvasMetrics();
+    window.addEventListener('resize', refreshCanvasMetrics, { passive: true });
+    if (window.visualViewport) {
+        window.visualViewport.addEventListener('resize', refreshCanvasMetrics, { passive: true });
+    }
+
     function getPos(e) {
-        const rect = canvas.getBoundingClientRect();
-        const sx = 720 / rect.width;
-        const sy = 1560 / rect.height;
+        if (!canvasRect) refreshCanvasMetrics();
+        const rect = canvasRect;
         if (e.touches && e.touches[0]) {
-            return { x: (e.touches[0].clientX - rect.left) * sx, y: (e.touches[0].clientY - rect.top) * sy };
+            return {
+                x: (e.touches[0].clientX - rect.left) * canvasScaleX,
+                y: (e.touches[0].clientY - rect.top) * canvasScaleY
+            };
         }
-        return { x: (e.clientX - rect.left) * sx, y: (e.clientY - rect.top) * sy };
+        return {
+            x: (e.clientX - rect.left) * canvasScaleX,
+            y: (e.clientY - rect.top) * canvasScaleY
+        };
     }
 
     function onDown(e) {
@@ -586,10 +1113,12 @@ async function runLetterLink() {
             levelComplete || completionPending || shuffleActive ||
             mapOverlay.classList.contains('show') || settingsOverlay.classList.contains('show') ||
             (meaningOverlay && meaningOverlay.classList.contains('show')) ||
-            (wordsPanelOverlay && wordsPanelOverlay.classList.contains('show'))
+            (wordsPanelOverlay && wordsPanelOverlay.classList.contains('show')) ||
+            (dailyCalendarOverlay && dailyCalendarOverlay.classList.contains('show'))
         ) return;
         if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
         e.preventDefault();
+        refreshCanvasMetrics();
         const p = getPos(e);
         const idx = hitLetter(p.x, p.y);
         if (idx >= 0) {
@@ -597,6 +1126,8 @@ async function runLetterLink() {
             dragging = true;
             selectedIndices = [idx];
             pointerPos = p;
+            sceneDirty = true;
+            startLoop();
             playLetterTick(0);
             updatePreview();
         }
@@ -607,6 +1138,8 @@ async function runLetterLink() {
         e.preventDefault();
         const p = getPos(e);
         pointerPos = p;
+        sceneDirty = true;
+        startLoop();
         const idx = hitLetter(p.x, p.y);
         if (idx >= 0) {
             if (selectedIndices.length >= 2 && idx === selectedIndices[selectedIndices.length - 2]) {
@@ -626,33 +1159,57 @@ async function runLetterLink() {
         e.preventDefault();
         dragging = false;
         pointerPos = null;
+        sceneDirty = true;
+        startLoop();
         submitWord();
+    }
+
+    function cancelDrag() {
+        if (!dragging && !selectedIndices.length) return;
+        dragging = false;
+        pointerPos = null;
+        selectedIndices = [];
+        preview.textContent = '';
+        preview.classList.remove('shake');
+        preview.style.opacity = '1';
+        sceneDirty = true;
+        startLoop();
     }
 
     canvas.addEventListener('mousedown', onDown);
     canvas.addEventListener('mousemove', onMove);
     canvas.addEventListener('mouseup', onUp);
-    canvas.addEventListener('mouseleave', onUp);
+    // Leaving the canvas mid-drag must not auto-submit (Phase 1 B6).
+    canvas.addEventListener('mouseleave', () => { cancelDrag(); });
     canvas.addEventListener('touchstart', onDown, { passive: false });
     canvas.addEventListener('touchmove', onMove, { passive: false });
     canvas.addEventListener('touchend', onUp, { passive: false });
-    canvas.addEventListener('touchcancel', onUp, { passive: false });
+    canvas.addEventListener('touchcancel', (e) => {
+        e.preventDefault();
+        cancelDrag();
+    });
 
-    function showToast(message) {
+    function showToast(message, kind = 'info') {
         feedbackToast.textContent = message;
+        feedbackToast.classList.remove('is-success', 'is-bonus', 'is-error');
+        if (kind === 'success' || kind === 'bonus' || kind === 'error') {
+            feedbackToast.classList.add(`is-${kind}`);
+        }
         feedbackToast.classList.add('show');
         if (toastTimer) clearTimeout(toastTimer);
-        toastTimer = setTimeout(() => feedbackToast.classList.remove('show'), 1350);
+        toastTimer = setTimeout(() => {
+            feedbackToast.classList.remove('show', 'is-success', 'is-bonus', 'is-error');
+        }, TOAST_MS);
     }
 
-    function chipHtml(word, kind, level) {
-        const isCurrent = Number(level) === currentLevel;
+    function chipHtml(word, kind, meta) {
         const cls = [
             'bonus-chip',
             kind === 'main' ? 'main' : '',
-            isCurrent ? 'current-level' : ''
+            isCurrentMeta(meta) ? 'current-level' : ''
         ].filter(Boolean).join(' ');
-        return `<button type="button" class="${cls}" data-word="${word}" data-kind="${kind}" data-level="${level}">${word}</button>`;
+        const label = kind === 'main' ? `Main word ${word}` : `Bonus word ${word}`;
+        return `<button type="button" class="${cls}" data-word="${word}" data-kind="${kind}" data-level="${meta}" aria-label="${label}">${word}</button>`;
     }
 
     async function speakWord(word, audioUrl) {
@@ -664,54 +1221,155 @@ async function runLetterLink() {
     function renderWordsCard() {
         if (mainCountEl) mainCountEl.textContent = String(learnedMain.size);
         if (bonusCountEl) bonusCountEl.textContent = String(learnedBonus.size);
-        if (wordsPanelOverlay && wordsPanelOverlay.classList.contains('show')) {
+        if (wordsPanelOverlay && wordsPanelOverlay.classList.contains('show') && wordsPanelMode === 'list') {
             fillWordsPanel(openWordsKind);
         }
     }
 
+    function setWordsPanelChrome(title, sub, showReplay) {
+        if (wordsPanelTitle) wordsPanelTitle.textContent = title;
+        if (wordsPanelSub) wordsPanelSub.textContent = sub;
+        if (wordsPanelReplay) {
+            wordsPanelReplay.hidden = !showReplay;
+            wordsPanelReplay.textContent = 'Replay';
+        }
+    }
+
     function fillWordsPanel(kind) {
+        wordsPanelMode = 'list';
+        reviewReplayHandler = null;
         openWordsKind = kind;
         const isMain = kind === 'main';
         const map = isMain ? learnedMain : learnedBonus;
-        if (wordsPanelTitle) {
-            wordsPanelTitle.textContent = isMain ? 'Main words' : 'Bonus words';
-        }
+        setWordsPanelChrome(
+            isMain ? 'Main words' : 'Bonus words',
+            'Current run first · scroll for previous',
+            false
+        );
         if (!wordsPanelList) return;
-        if (!map.size) {
+
+        const byDate = new Map();
+        const byLevel = new Map();
+        eachLearnedMeta(map, (word, meta) => {
+            if (isDateMeta(meta)) {
+                if (!byDate.has(meta)) byDate.set(meta, []);
+                byDate.get(meta).push(word);
+                return;
+            }
+            const lvl = Number(meta) || 1;
+            if (!byLevel.has(lvl)) byLevel.set(lvl, []);
+            byLevel.get(lvl).push(word);
+        });
+
+        // Always surface the active level / daily row first (even if empty)
+        const activeDateKey = playMode === 'daily' && dailyChallenge && dailyChallenge.dateKey
+            ? dailyChallenge.dateKey
+            : null;
+        const activeLevel = playMode === 'daily' ? null : currentLevel;
+        if (activeDateKey && !byDate.has(activeDateKey)) byDate.set(activeDateKey, []);
+        if (activeLevel != null && !byLevel.has(activeLevel)) byLevel.set(activeLevel, []);
+
+        if (!byDate.size && !byLevel.size) {
             wordsPanelList.innerHTML = isMain
                 ? '<span class="bonus-empty">Solve board words to learn them here. They stay for revision after levels.</span>'
                 : '<span class="bonus-empty">Find extra words for coins. They stay here for meaning revision.</span>';
             return;
         }
 
-        const byLevel = new Map();
-        map.forEach((level, word) => {
-            const lvl = Number(level) || 1;
-            if (!byLevel.has(lvl)) byLevel.set(lvl, []);
-            byLevel.get(lvl).push(word);
-        });
-        const levels = [...byLevel.keys()].sort((a, b) => b - a);
-        wordsPanelList.innerHTML = levels.map(level => {
-            const words = byLevel.get(level).sort();
-            const isCurrent = level === currentLevel;
+        function dateSectionHtml(key) {
+            const words = (byDate.get(key) || []).slice().sort();
+            const isCurrent = isCurrentMeta(key);
+            const chips = words.length
+                ? words.map(w => chipHtml(w, kind, key)).join('')
+                : `<span class="bonus-empty">${isMain ? 'No main words yet for this day.' : 'No bonus words yet for this day.'}</span>`;
             return `
-                <section class="words-level-group${isCurrent ? ' is-current' : ''}">
+                <section class="words-level-group${isCurrent ? ' is-current' : ''}" data-current="${isCurrent ? '1' : '0'}">
+                    <div class="words-level-label">
+                        <span>${formatDateGroupLabel(key)}</span>
+                        ${isCurrent ? '<em>Playing</em>' : ''}
+                        <b>${words.length}</b>
+                    </div>
+                    <div class="words-level-chips">${chips}</div>
+                </section>
+            `;
+        }
+
+        function levelSectionHtml(level) {
+            const words = (byLevel.get(level) || []).slice().sort();
+            const isCurrent = isCurrentMeta(level);
+            const chips = words.length
+                ? words.map(w => chipHtml(w, kind, level)).join('')
+                : `<span class="bonus-empty">${isMain ? 'No main words yet for this level.' : 'No bonus words yet for this level.'}</span>`;
+            return `
+                <section class="words-level-group${isCurrent ? ' is-current' : ''}" data-current="${isCurrent ? '1' : '0'}">
                     <div class="words-level-label">
                         <span>Level ${level}</span>
                         ${isCurrent ? '<em>This level</em>' : ''}
                         <b>${words.length}</b>
                     </div>
-                    <div class="words-level-chips">
-                        ${words.map(w => chipHtml(w, kind, level)).join('')}
-                    </div>
+                    <div class="words-level-chips">${chips}</div>
                 </section>
             `;
-        }).join('');
+        }
+
+        const sections = [];
+        if (activeDateKey) {
+            sections.push(dateSectionHtml(activeDateKey));
+            [...byDate.keys()]
+                .filter(key => key !== activeDateKey)
+                .sort((a, b) => b.localeCompare(a))
+                .forEach(key => sections.push(dateSectionHtml(key)));
+            [...byLevel.keys()]
+                .sort((a, b) => b - a)
+                .forEach(level => sections.push(levelSectionHtml(level)));
+        } else {
+            if (activeLevel != null) sections.push(levelSectionHtml(activeLevel));
+            [...byLevel.keys()]
+                .filter(level => level !== activeLevel)
+                .sort((a, b) => b - a)
+                .forEach(level => sections.push(levelSectionHtml(level)));
+            [...byDate.keys()]
+                .sort((a, b) => b.localeCompare(a))
+                .forEach(key => sections.push(dateSectionHtml(key)));
+        }
+
+        wordsPanelList.innerHTML = sections.join('');
+        wordsPanelList.scrollTop = 0;
     }
 
     function openWordsPanel(kind) {
         if (!wordsPanelOverlay) return;
         fillWordsPanel(kind);
+        wordsPanelOverlay.classList.add('show');
+        wordsPanelOverlay.setAttribute('aria-hidden', 'false');
+        if (wordsPanelList) wordsPanelList.scrollTop = 0;
+    }
+
+    function openCompletionReview(meta, title, onReplay) {
+        if (!wordsPanelOverlay || !wordsPanelList) return;
+        wordsPanelMode = 'review';
+        reviewReplayHandler = typeof onReplay === 'function' ? onReplay : null;
+        openWordsKind = 'main';
+        const { main, bonus } = resolveClearedWords(meta);
+        setWordsPanelChrome(
+            title,
+            'Words that cleared this run · tap for meaning',
+            Boolean(reviewReplayHandler)
+        );
+        const mainBlock = main.length
+            ? `<p class="words-review-section-label">Main · ${main.length}</p>
+               <div class="words-level-chips">${main.map(w => chipHtml(w, 'main', meta)).join('')}</div>`
+            : '<p class="bonus-empty">No main words saved for this clear yet.</p>';
+        const bonusBlock = bonus.length
+            ? `<p class="words-review-section-label">Bonus · ${bonus.length}</p>
+               <div class="words-level-chips">${bonus.map(w => chipHtml(w, 'bonus', meta)).join('')}</div>`
+            : '';
+        wordsPanelList.innerHTML = `
+            <section class="words-level-group is-current">
+                ${mainBlock}
+                ${bonusBlock}
+            </section>
+        `;
         wordsPanelOverlay.classList.add('show');
         wordsPanelOverlay.setAttribute('aria-hidden', 'false');
     }
@@ -720,6 +1378,9 @@ async function runLetterLink() {
         if (!wordsPanelOverlay) return;
         wordsPanelOverlay.classList.remove('show');
         wordsPanelOverlay.setAttribute('aria-hidden', 'true');
+        wordsPanelMode = 'list';
+        reviewReplayHandler = null;
+        if (wordsPanelReplay) wordsPanelReplay.hidden = true;
     }
 
     function escapeHtml(value) {
@@ -775,6 +1436,13 @@ async function runLetterLink() {
     if (mainWordsCard) mainWordsCard.addEventListener('click', () => openWordsPanel('main'));
     if (bonusWordsCard) bonusWordsCard.addEventListener('click', () => openWordsPanel('bonus'));
     if (closeWordsPanel) closeWordsPanel.addEventListener('click', closeWordsPanelView);
+    if (wordsPanelReplay) {
+        wordsPanelReplay.addEventListener('click', () => {
+            const replay = reviewReplayHandler;
+            closeWordsPanelView();
+            if (replay) replay();
+        });
+    }
     if (wordsPanelOverlay) {
         wordsPanelOverlay.addEventListener('click', e => {
             if (e.target === wordsPanelOverlay) closeWordsPanelView();
@@ -850,6 +1518,10 @@ async function runLetterLink() {
     }
 
     function showTutorialForLevel() {
+        if (playMode === 'daily') {
+            tutorialOverlay.classList.remove('show');
+            return;
+        }
         const enabled = cfg.enableTutorial !== false;
         tutorialOverlay.classList.toggle('show', enabled && currentLevel === 1 && !tutorialDismissed);
         if (enabled && currentLevel === 1 && !tutorialDismissed) tutorialOverlay.classList.remove('dismissed');
@@ -858,49 +1530,94 @@ async function runLetterLink() {
     function beginScreenTransition() {
         fadeAlpha = 0;
         fadeDirection = 1;
+        sceneDirty = true;
+        startLoop();
     }
 
-    function maybeFinishLevel() {
-        if (!wordRows.every(r => r.filled) || completionPending || levelComplete) return;
+    function maybeFinishLevel(options = {}) {
+        if (!wordRows.length || !wordRows.every(r => r.filled) || completionPending || levelComplete) return;
         completionPending = true;
+        // Persist filled board immediately so a kill during the celebrate delay can resume.
+        saveProgress();
+        const delay = options.immediate ? 0 : COMPLETION_DELAY_MS;
         setTimeout(async () => {
+            if (levelComplete) {
+                completionPending = false;
+                return;
+            }
             levelComplete = true;
             completionPending = false;
-            coins += levelCompletionReward;
-            coinsEarnedThisLevel += levelCompletionReward;
-            if (currentLevel < 150) highestUnlockedLevel = Math.max(highestUnlockedLevel, currentLevel + 1);
+            if (playMode === 'daily' && dailyChallenge) {
+                const already = dailyCompletedKeys.has(dailyChallenge.dateKey);
+                const reward = already ? levelCompletionReward : dailyReward;
+                coins += reward;
+                coinsEarnedThisLevel += reward;
+                dailyCompletedKeys.add(dailyChallenge.dateKey);
+                rememberClearedRun(dailyChallenge.dateKey, ANSWERS, [...bonusWords]);
+                completionHeading.textContent = already ? 'Daily done!' : 'Daily cleared!';
+                completionCoins.textContent = already
+                    ? `Replay complete · ${coinsEarnedThisLevel} coins`
+                    : `Brutal win · ${coinsEarnedThisLevel} coins · ${ANSWERS.length} words`;
+                completionBonusWords.textContent = `Daily Challenge ${dailyChallenge.dateLabel} · ${ANSWERS.length} board words`;
+                nextLevelButton.textContent = 'Back to Campaign';
+                syncDailyCard();
+            } else {
+                coins += levelCompletionReward;
+                coinsEarnedThisLevel += levelCompletionReward;
+                if (currentLevel < 150) highestUnlockedLevel = Math.max(highestUnlockedLevel, currentLevel + 1);
+                rememberClearedRun(currentLevel, ANSWERS, [...bonusWords]);
+                completionHeading.textContent = Math.random() < .5 ? 'Great!' : 'Amazing!';
+                completionCoins.textContent = `You earned ${coinsEarnedThisLevel} coins this level!`;
+                const foundBonusList = [...bonusWords].sort();
+                completionBonusWords.textContent = foundBonusList.length
+                    ? `Bonus words found: ${foundBonusList.join(' · ')}`
+                    : 'No bonus words this time — keep exploring!';
+                nextLevelButton.textContent = currentLevel >= 150 ? 'World Map' : 'Next Level';
+            }
             updateCoins();
             renderLevelMap();
-            completionHeading.textContent = Math.random() < .5 ? 'Great!' : 'Amazing!';
-            completionCoins.textContent = `You earned ${coinsEarnedThisLevel} coins this level!`;
-            const foundBonusList = [...bonusWords].sort();
-            completionBonusWords.textContent = foundBonusList.length
-                ? `Bonus words found: ${foundBonusList.join(' · ')}`
-                : 'No bonus words this time — keep exploring!';
-            nextLevelButton.textContent = currentLevel >= 150 ? 'World Map' : 'Next Level';
             completionOverlay.classList.add('show');
             spawnConfetti();
             playAssetSound('complete_sfx', () => playPop(880));
+            haptic([18, 40, 22, 40, 36]);
             await saveProgress();
-        }, 600);
+        }, delay);
+    }
+
+    function resumeCompletionIfNeeded() {
+        if (levelComplete || completionPending) return;
+        if (wordRows.length && wordRows.every(r => r.filled)) {
+            maybeFinishLevel({ immediate: true });
+        }
     }
 
     function refreshCrosswordRows() {
-        let learned = false;
+        let dirty = false;
+        let gained = 0;
+        const newly = [];
         for (const candidate of wordRows) {
-            if (candidate.letters.every(letter => letter.filled)) {
-                if (!candidate.filled) learned = true;
-                candidate.filled = true;
-                foundWords.add(candidate.word);
-                if (!learnedMain.has(candidate.word)) {
-                    learnedMain.set(candidate.word, currentLevel);
-                }
+            if (!candidate.letters.every(letter => letter.filled)) continue;
+            const wasNew = !candidate.filled;
+            candidate.filled = true;
+            foundWords.add(candidate.word);
+            if (wasNew) {
+                newly.push(candidate.word);
+                const amount = wordCoinReward(candidate.word);
+                coins += amount;
+                coinsEarnedThisLevel += amount;
+                gained += amount;
+                dirty = true;
+            }
+            if (rememberLearned(learnedMain, candidate.word, learningMetaKey())) {
+                dirty = true;
             }
         }
-        if (learned) {
+        if (dirty) {
+            coinCountEl.textContent = String(coins);
             renderWordsCard();
             saveProgress();
         }
+        return { newly, gained };
     }
 
     function fillCrosswordCell(letter, staggerIndex = 0) {
@@ -911,25 +1628,29 @@ async function runLetterLink() {
             cell.filled = true;
             cell.animating = true;
             cell.animT = -staggerIndex * .08;
-            cell.fly = { x: 360, y: 920, t: 0 };
+            cell.fly = { x: WHEEL_CX, y: WHEEL_CY - 240, t: 0 };
             changed = true;
         }
         return changed;
     }
 
     function fillAnswerRow(row) {
-        if (!row || row.filled) return false;
+        if (!row || row.filled) return { filled: false, newly: [], gained: 0 };
         row.letters.forEach((letter, i) => {
             fillCrosswordCell(letter, i);
             setTimeout(() => playAssetSound('pop_sfx', () => playPop(520 + i * 35)), i * 70);
         });
-        refreshCrosswordRows();
+        const result = refreshCrosswordRows();
         maybeFinishLevel();
-        return true;
+        return { filled: true, newly: result.newly, gained: result.gained };
     }
 
     function revealOneLetter() {
-        if (levelComplete || completionPending || mapOverlay.classList.contains('show') || settingsOverlay.classList.contains('show')) return;
+        if (
+            levelComplete || completionPending ||
+            mapOverlay.classList.contains('show') || settingsOverlay.classList.contains('show') ||
+            (dailyCalendarOverlay && dailyCalendarOverlay.classList.contains('show'))
+        ) return;
         const empty = [];
         wordRows.forEach(row => {
             if (!row.filled) {
@@ -946,13 +1667,19 @@ async function runLetterLink() {
         const target = empty[Math.floor(Math.random() * empty.length)];
         fillCrosswordCell(target.letter);
         refreshCrosswordRows();
+        sceneDirty = true;
+        startLoop();
         playHintSound();
         showToast('A letter revealed!');
         maybeFinishLevel();
     }
 
     function revealOneWord() {
-        if (levelComplete || completionPending || mapOverlay.classList.contains('show') || settingsOverlay.classList.contains('show')) return;
+        if (
+            levelComplete || completionPending ||
+            mapOverlay.classList.contains('show') || settingsOverlay.classList.contains('show') ||
+            (dailyCalendarOverlay && dailyCalendarOverlay.classList.contains('show'))
+        ) return;
         const emptyRows = wordRows.filter(row => !row.filled);
         if (!emptyRows.length) {
             showToast('No words left to reveal');
@@ -960,9 +1687,11 @@ async function runLetterLink() {
         }
         if (!spendCoins(revealCost)) return;
         const row = emptyRows[Math.floor(Math.random() * emptyRows.length)];
-        fillAnswerRow(row);
-        showToast(`Revealed: ${row.word}`);
-        spawnSparkles(360, row.letters[0].y + 24);
+        const { gained } = fillAnswerRow(row);
+        showToast(gained
+            ? `Revealed: ${row.word} · +${gained} coin${gained === 1 ? '' : 's'}`
+            : `Revealed: ${row.word}`);
+        spawnSparkles(WHEEL_CX, row.letters[0].y + 24);
     }
 
     hintButton.addEventListener('click', revealOneLetter);
@@ -995,10 +1724,26 @@ async function runLetterLink() {
                 const button = document.createElement('button');
                 button.type = 'button';
                 const unlocked = level <= highestUnlockedLevel;
-                button.className = `level-choice ${unlocked ? 'unlocked' : 'locked'}${level < highestUnlockedLevel || (level === 150 && levelComplete) ? ' completed' : ''}${level === currentLevel ? ' current' : ''}`;
-                button.textContent = unlocked ? String(level) : '🔒';
+                const completed = isLevelCompleted(level);
+                button.className = `level-choice ${unlocked ? 'unlocked' : 'locked'}${completed ? ' completed' : ''}${level === currentLevel && playMode !== 'daily' ? ' current' : ''}`;
+                if (unlocked) {
+                    button.innerHTML = completed
+                        ? `${level}<small>DONE</small>`
+                        : String(level);
+                } else {
+                    button.textContent = '🔒';
+                }
                 button.disabled = !unlocked;
-                if (unlocked) button.addEventListener('click', () => selectLevel(level));
+                if (unlocked) {
+                    button.addEventListener('click', () => {
+                        if (completed) {
+                            mapOverlay.classList.remove('show');
+                            openCompletionReview(level, `Level ${level}`, () => selectLevel(level, { fresh: true }));
+                            return;
+                        }
+                        selectLevel(level);
+                    });
+                }
                 grid.appendChild(button);
             }
             card.appendChild(grid);
@@ -1023,17 +1768,72 @@ async function runLetterLink() {
         feedbackToast.classList.remove('show');
     }
 
-    async function selectLevel(level) {
+    async function selectLevel(level, options = {}) {
         if (level < 1 || level > highestUnlockedLevel || level > 150) return;
+        const forceFresh = Boolean(options.fresh);
+        captureRunProgress();
+        playMode = 'campaign';
+        dailyChallenge = null;
         beginScreenTransition();
         currentLevel = level;
         tutorialDismissed = level !== 1;
+        suppressRunCapture = true;
         resetLevelState();
         applyLevelDefinition(level);
+        if (forceFresh) {
+            runProgress.delete(`L:${level}`);
+        } else {
+            restoreRunProgress();
+            resumeCompletionIfNeeded();
+        }
+        suppressRunCapture = false;
         showTutorialForLevel();
         mapOverlay.classList.remove('show');
         await saveProgress();
     }
+
+    async function startDailyChallenge(dateOrKey, options = {}) {
+        if (typeof getDailyChallenge !== 'function') return;
+        const forceFresh = Boolean(options.fresh);
+        let dateArg = dateOrKey;
+        let key = typeof dateKeyFromDate === 'function' ? dateKeyFromDate() : '';
+        if (typeof dateOrKey === 'string' && DATE_KEY_RE.test(dateOrKey)) {
+            const [y, m, d] = dateOrKey.split('-').map(Number);
+            dateArg = new Date(y, m - 1, d);
+            key = dateOrKey;
+        } else if (dateOrKey instanceof Date) {
+            key = dateKeyFromDate(dateOrKey);
+        }
+        const todayKey = typeof dateKeyFromDate === 'function' ? dateKeyFromDate() : key;
+        if (key && todayKey && key > todayKey) {
+            showToast('That day is locked');
+            return;
+        }
+        captureRunProgress();
+        dailyChallenge = getDailyChallenge(dateArg);
+        playMode = 'daily';
+        tutorialDismissed = true;
+        tutorialOverlay.classList.remove('show');
+        beginScreenTransition();
+        suppressRunCapture = true;
+        resetLevelState();
+        applyLevelDefinition(currentLevel);
+        if (forceFresh) {
+            runProgress.delete(`D:${dailyChallenge.dateKey}`);
+        } else {
+            restoreRunProgress();
+            resumeCompletionIfNeeded();
+        }
+        suppressRunCapture = false;
+        mapOverlay.classList.remove('show');
+        settingsOverlay.classList.remove('show');
+        completionOverlay.classList.remove('show');
+        closeDailyCalendar();
+        showToast(`Daily · ${dailyChallenge.dateLabel} · ${dailyChallenge.words.length} words`);
+        syncDailyCard();
+        await saveProgress();
+    }
+    window.LetterLinkStartDaily = startDailyChallenge;
 
     mapButton.addEventListener('click', () => {
         renderLevelMap();
@@ -1049,7 +1849,8 @@ async function runLetterLink() {
             levelComplete || completionPending || dragging || shuffleActive ||
             mapOverlay.classList.contains('show') || settingsOverlay.classList.contains('show') ||
             (meaningOverlay && meaningOverlay.classList.contains('show')) ||
-            (wordsPanelOverlay && wordsPanelOverlay.classList.contains('show'))
+            (wordsPanelOverlay && wordsPanelOverlay.classList.contains('show')) ||
+            (dailyCalendarOverlay && dailyCalendarOverlay.classList.contains('show'))
         ) return;
         shuffleStart = shuffleRotation;
         const steps = 1 + Math.floor(Math.random() * (LETTERS.length - 1));
@@ -1057,6 +1858,9 @@ async function runLetterLink() {
         shuffleElapsed = 0;
         shuffleDuration = 0.55 / Math.max(0.25, Number(cfg.shuffleAnimationSpeed) || 1);
         shuffleActive = true;
+        letterPosDirty = true;
+        sceneDirty = true;
+        startLoop();
         playAssetSound('shuffle_sfx', () => playPop(440));
         shuffleButton.animate(
             [
@@ -1070,29 +1874,243 @@ async function runLetterLink() {
     shuffleButton.addEventListener('click', shuffleLetters);
 
     async function resetForNextLevel() {
+        if (playMode === 'daily') {
+            captureRunProgress();
+            playMode = 'campaign';
+            dailyChallenge = null;
+            beginScreenTransition();
+            tutorialDismissed = currentLevel !== 1;
+            suppressRunCapture = true;
+            resetLevelState();
+            applyLevelDefinition(currentLevel);
+            restoreRunProgress();
+            resumeCompletionIfNeeded();
+            suppressRunCapture = false;
+            showTutorialForLevel();
+            completionOverlay.classList.remove('show');
+            await saveProgress();
+            syncDailyCard();
+            showToast('Back to campaign');
+            return;
+        }
         if (currentLevel >= 150) {
             completionOverlay.classList.remove('show');
             renderLevelMap();
             mapOverlay.classList.add('show');
+            await saveProgress();
             return;
         }
+        captureRunProgress();
         beginScreenTransition();
         currentLevel = Math.min(150, currentLevel + 1);
         highestUnlockedLevel = Math.max(highestUnlockedLevel, currentLevel);
         tutorialDismissed = currentLevel !== 1;
+        suppressRunCapture = true;
         resetLevelState();
         applyLevelDefinition(currentLevel);
+        restoreRunProgress();
+        resumeCompletionIfNeeded();
+        suppressRunCapture = false;
         showTutorialForLevel();
         await saveProgress();
     }
     nextLevelButton.addEventListener('click', resetForNextLevel);
+
+    const hapticsToggle = document.getElementById('haptics-toggle');
 
     function syncVolumeControls() {
         masterVolumeSlider.value = String(Math.round(masterVolume * 100));
         sfxVolumeSlider.value = String(Math.round(sfxVolume * 100));
         masterVolumeValue.textContent = `${masterVolumeSlider.value}%`;
         sfxVolumeValue.textContent = `${sfxVolumeSlider.value}%`;
+        if (hapticsToggle) hapticsToggle.checked = hapticsEnabled;
     }
+
+    const dailyChallengeButton = document.getElementById('daily-challenge-button');
+    const dailyCardDay = document.getElementById('daily-card-day');
+    const dailyCalGrid = document.getElementById('daily-cal-grid');
+    const dailyCalMonthLabel = document.getElementById('daily-cal-month-label');
+    const closeDailyCalendarButton = document.getElementById('close-daily-calendar');
+    const dailyCalPrev = document.getElementById('daily-cal-prev');
+    const dailyCalNext = document.getElementById('daily-cal-next');
+    const MONTH_NAMES_SHORT = MONTH_SHORT || ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+        'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+    function shiftDateKey(key, deltaDays) {
+        if (typeof dateKeyFromDate !== 'function' || !DATE_KEY_RE.test(key)) return key;
+        const [y, m, d] = key.split('-').map(Number);
+        const dt = new Date(y, m - 1, d);
+        dt.setDate(dt.getDate() + deltaDays);
+        return dateKeyFromDate(dt);
+    }
+
+    function computeDailyStreak() {
+        if (typeof dateKeyFromDate !== 'function' || !dailyCompletedKeys.size) return 0;
+        let cursor = dateKeyFromDate();
+        if (!dailyCompletedKeys.has(cursor)) cursor = shiftDateKey(cursor, -1);
+        let streak = 0;
+        while (dailyCompletedKeys.has(cursor)) {
+            streak += 1;
+            cursor = shiftDateKey(cursor, -1);
+            if (streak > 4000) break;
+        }
+        return streak;
+    }
+
+    function syncDailyStreakLabel() {
+        const streakEl = document.getElementById('daily-streak-label');
+        if (!streakEl) return;
+        const streak = computeDailyStreak();
+        if (streak > 0) {
+            streakEl.hidden = false;
+            streakEl.textContent = streak === 1 ? 'Streak 1 day' : `Streak ${streak} days`;
+        } else {
+            streakEl.hidden = true;
+            streakEl.textContent = '';
+        }
+    }
+
+    function syncDailyCard() {
+        if (!dailyCardDay || typeof dateKeyFromDate !== 'function') return;
+        const key = dateKeyFromDate();
+        const dayNum = Number(String(key).slice(-2)) || 1;
+        const mon = MONTH_NAMES_SHORT[Number(String(key).slice(5, 7)) - 1] || '';
+        dailyCardDay.textContent = mon ? `${dayNum} ${mon}` : String(dayNum);
+        const streak = computeDailyStreak();
+        if (dailyChallengeButton) {
+            dailyChallengeButton.classList.toggle('is-active', playMode === 'daily');
+            const label = typeof formatDateLabel === 'function' ? formatDateLabel(key) : key;
+            const streakBit = streak > 0 ? ` · streak ${streak}` : '';
+            dailyChallengeButton.title = dailyCompletedKeys.has(key)
+                ? `Daily Challenge ${label} · cleared${streakBit} · open calendar`
+                : `Daily Challenge ${label}${streakBit} · open calendar`;
+            dailyChallengeButton.setAttribute(
+                'aria-label',
+                dailyCompletedKeys.has(key)
+                    ? `Open daily calendar, today cleared${streakBit}`
+                    : `Open daily calendar${streakBit}`
+            );
+        }
+        syncDailyStreakLabel();
+    }
+
+    function syncCalendarNavButtons() {
+        const now = new Date();
+        const atToday = monthIndex(calendarView.year, calendarView.month) >= monthIndex(now.getFullYear(), now.getMonth());
+        if (dailyCalPrev) {
+            dailyCalPrev.disabled = false;
+            dailyCalPrev.setAttribute('aria-disabled', 'false');
+        }
+        if (dailyCalNext) {
+            dailyCalNext.disabled = atToday;
+            dailyCalNext.setAttribute('aria-disabled', atToday ? 'true' : 'false');
+        }
+    }
+
+    function renderDailyCalendar() {
+        if (!dailyCalGrid || !dailyCalMonthLabel || typeof dateKeyFromDate !== 'function') return;
+        const { year, month } = calendarView;
+        const monShort = MONTH_NAMES_SHORT[month] || '';
+        dailyCalMonthLabel.textContent = `${monShort} ${year}`;
+        const todayKey = dateKeyFromDate();
+        const firstDow = new Date(year, month, 1).getDay();
+        const daysInMonth = new Date(year, month + 1, 0).getDate();
+        const cells = [];
+        for (let i = 0; i < firstDow; i++) {
+            cells.push('<button type="button" class="daily-cal-day empty" tabindex="-1" aria-hidden="true"></button>');
+        }
+        for (let day = 1; day <= daysInMonth; day++) {
+            const key = dateKeyFromDate(new Date(year, month, day));
+            const isToday = key === todayKey;
+            const isFuture = key > todayKey;
+            const isDone = dailyCompletedKeys.has(key);
+            let status = 'miss';
+            let tag = 'Play';
+            if (isFuture) {
+                status = 'locked';
+                tag = 'Soon';
+            } else if (isDone) {
+                status = 'done';
+                tag = 'Words';
+            }
+            const cls = ['daily-cal-day', status, isToday ? 'today' : ''].filter(Boolean).join(' ');
+            const disabled = isFuture ? ' disabled' : '';
+            const nice = typeof formatDateLabel === 'function' ? formatDateLabel(key) : key;
+            cells.push(
+                `<button type="button" class="${cls}" data-date="${key}"${disabled} aria-label="${nice} ${tag}">` +
+                `<span>${day}</span><small>${monShort}</small></button>`
+            );
+        }
+        dailyCalGrid.innerHTML = cells.join('');
+        syncCalendarNavButtons();
+    }
+
+    function openDailyCalendar() {
+        if (!dailyCalendarOverlay) return;
+        const now = new Date();
+        calendarView = { year: now.getFullYear(), month: now.getMonth() };
+        renderDailyCalendar();
+        syncDailyStreakLabel();
+        dailyCalendarOverlay.classList.add('show');
+        dailyCalendarOverlay.setAttribute('aria-hidden', 'false');
+    }
+
+    function closeDailyCalendar() {
+        if (!dailyCalendarOverlay) return;
+        dailyCalendarOverlay.classList.remove('show');
+        dailyCalendarOverlay.setAttribute('aria-hidden', 'true');
+    }
+
+    if (dailyChallengeButton) {
+        dailyChallengeButton.addEventListener('click', () => {
+            openDailyCalendar();
+        });
+    }
+    if (closeDailyCalendarButton) {
+        closeDailyCalendarButton.addEventListener('click', closeDailyCalendar);
+    }
+    if (dailyCalendarOverlay) {
+        dailyCalendarOverlay.addEventListener('click', e => {
+            if (e.target === dailyCalendarOverlay) closeDailyCalendar();
+        });
+    }
+    if (dailyCalPrev) {
+        dailyCalPrev.addEventListener('click', () => {
+            calendarView.month -= 1;
+            if (calendarView.month < 0) {
+                calendarView.month = 11;
+                calendarView.year -= 1;
+            }
+            renderDailyCalendar();
+        });
+    }
+    if (dailyCalNext) {
+        dailyCalNext.addEventListener('click', () => {
+            const now = new Date();
+            if (monthIndex(calendarView.year, calendarView.month) >= monthIndex(now.getFullYear(), now.getMonth())) return;
+            calendarView.month += 1;
+            if (calendarView.month > 11) {
+                calendarView.month = 0;
+                calendarView.year += 1;
+            }
+            renderDailyCalendar();
+        });
+    }
+    if (dailyCalGrid) {
+        dailyCalGrid.addEventListener('click', e => {
+            const btn = e.target.closest('.daily-cal-day');
+            if (!btn || btn.classList.contains('empty') || btn.classList.contains('locked') || btn.disabled) return;
+            const key = btn.getAttribute('data-date');
+            if (!key || !DATE_KEY_RE.test(key)) return;
+            if (btn.classList.contains('done') || dailyCompletedKeys.has(key)) {
+                closeDailyCalendar();
+                openCompletionReview(key, formatDateGroupLabel(key), () => startDailyChallenge(key, { fresh: true }));
+                return;
+            }
+            startDailyChallenge(key);
+        });
+    }
+    syncDailyCard();
 
     settingsButton.addEventListener('click', () => {
         resetConfirmation.classList.remove('show');
@@ -1122,6 +2140,36 @@ async function runLetterLink() {
         sfxVolumeValue.textContent = `${sfxVolumeSlider.value}%`;
         scheduleAudioPreferenceSave();
     });
+    if (hapticsToggle) {
+        hapticsToggle.addEventListener('change', () => {
+            hapticsEnabled = Boolean(hapticsToggle.checked);
+            if (hapticsEnabled) haptic(12);
+            scheduleAudioPreferenceSave();
+        });
+    }
+    const privacyOverlay = document.getElementById('privacy-overlay');
+    const privacyFrame = document.getElementById('privacy-frame');
+    const closePrivacyButton = document.getElementById('close-privacy-button');
+    function openPrivacyPolicy() {
+        if (!privacyOverlay) return;
+        if (privacyFrame && privacyFrame.getAttribute('src') !== 'privacy-policy.html') {
+            privacyFrame.setAttribute('src', 'privacy-policy.html');
+        }
+        privacyOverlay.classList.add('show');
+        privacyOverlay.setAttribute('aria-hidden', 'false');
+    }
+    function closePrivacyPolicy() {
+        if (!privacyOverlay) return;
+        privacyOverlay.classList.remove('show');
+        privacyOverlay.setAttribute('aria-hidden', 'true');
+    }
+    if (privacyPolicyButton) privacyPolicyButton.addEventListener('click', openPrivacyPolicy);
+    if (closePrivacyButton) closePrivacyButton.addEventListener('click', closePrivacyPolicy);
+    if (privacyOverlay) {
+        privacyOverlay.addEventListener('click', (e) => {
+            if (e.target === privacyOverlay) closePrivacyPolicy();
+        });
+    }
     resetProgressButton.addEventListener('click', () => resetConfirmation.classList.add('show'));
     cancelResetButton.addEventListener('click', () => resetConfirmation.classList.remove('show'));
     confirmResetButton.addEventListener('click', async () => {
@@ -1135,6 +2183,45 @@ async function runLetterLink() {
         preview.textContent = currentWord();
     }
 
+    function overlaysBlockingInput() {
+        return mapOverlay.classList.contains('show')
+            || settingsOverlay.classList.contains('show')
+            || (privacyOverlay && privacyOverlay.classList.contains('show'))
+            || (meaningOverlay && meaningOverlay.classList.contains('show'))
+            || (wordsPanelOverlay && wordsPanelOverlay.classList.contains('show'))
+            || (dailyCalendarOverlay && dailyCalendarOverlay.classList.contains('show'))
+            || completionOverlay.classList.contains('show');
+    }
+
+    function closeTopOverlay() {
+        if (privacyOverlay && privacyOverlay.classList.contains('show')) {
+            closePrivacyPolicy();
+            return true;
+        }
+        if (meaningOverlay && meaningOverlay.classList.contains('show')) {
+            if (typeof closeMeaning === 'function') closeMeaning();
+            return true;
+        }
+        if (wordsPanelOverlay && wordsPanelOverlay.classList.contains('show')) {
+            if (typeof closeWordsPanelView === 'function') closeWordsPanelView();
+            return true;
+        }
+        if (dailyCalendarOverlay && dailyCalendarOverlay.classList.contains('show')) {
+            closeDailyCalendar();
+            return true;
+        }
+        if (settingsOverlay.classList.contains('show')) {
+            settingsOverlay.classList.remove('show');
+            resetConfirmation.classList.remove('show');
+            return true;
+        }
+        if (mapOverlay.classList.contains('show')) {
+            mapOverlay.classList.remove('show');
+            return true;
+        }
+        return false;
+    }
+
     function submitWord() {
         const word = currentWord();
         selectedIndices = [];
@@ -1145,34 +2232,102 @@ async function runLetterLink() {
 
         const row = wordRows.find(r => r.word === word && !r.filled);
         if (row) {
-            fillAnswerRow(row);
+            const { gained } = fillAnswerRow(row);
+            showToast(`+${gained} coin${gained === 1 ? '' : 's'} · ${word}`, 'success');
+            spawnSparkles(WHEEL_CX, 860);
+            haptic(14);
             preview.textContent = '';
         } else if (foundWords.has(word)) {
             const existingRow = wordRows.find(r => r.word === word);
             if (existingRow) existingRow.flashT = 0.4;
+            showToast('Already found', 'info');
             fadePreview();
+            haptic(8);
         } else if (BONUS_DICTIONARY.has(word)) {
             if (bonusWords.has(word)) {
-                showToast('Bonus word already found!');
+                showToast('Bonus already found', 'info');
+                haptic(8);
             } else {
                 bonusWords.add(word);
-                if (!learnedBonus.has(word)) {
-                    learnedBonus.set(word, currentLevel);
-                }
-                coins += bonusReward;
-                coinsEarnedThisLevel += bonusReward;
-                updateCoins();
+                rememberLearned(learnedBonus, word, learningMetaKey());
+                const gained = awardWordCoins(word);
                 renderWordsCard();
-                showToast(`+${bonusReward} coin${bonusReward === 1 ? '' : 's'}!  ${word}`);
-                spawnSparkles(360, 830);
+                saveProgress();
+                showToast(`Bonus +${gained} · ${word}`, 'bonus');
+                spawnSparkles(WHEEL_CX, 830);
                 playAssetSound('bonus_sfx', () => playPop(760));
+                haptic([10, 36, 16]);
             }
             preview.textContent = '';
         } else {
             shakePreview();
+            showToast('Not a word', 'error');
             playAssetSound('invalid_sfx', playError);
+            haptic(28);
         }
     }
+
+    function onKeyDown(e) {
+        if (e.key === 'Escape') {
+            if (closeTopOverlay()) {
+                e.preventDefault();
+                return;
+            }
+            if (dragging || selectedIndices.length) {
+                e.preventDefault();
+                cancelDrag();
+            }
+            return;
+        }
+
+        if (overlaysBlockingInput() || levelComplete || completionPending || shuffleActive) return;
+        const tag = e.target && e.target.tagName ? e.target.tagName : '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target && e.target.isContentEditable)) {
+            return;
+        }
+
+        if (e.key === 'Enter') {
+            if (!selectedIndices.length) return;
+            e.preventDefault();
+            dragging = false;
+            pointerPos = null;
+            sceneDirty = true;
+            startLoop();
+            submitWord();
+            return;
+        }
+        if (e.key === 'Backspace') {
+            if (!selectedIndices.length) return;
+            e.preventDefault();
+            selectedIndices.pop();
+            updatePreview();
+            sceneDirty = true;
+            startLoop();
+            return;
+        }
+
+        const ch = e.key.length === 1 ? e.key.toUpperCase() : '';
+        if (!/^[A-Z]$/.test(ch)) return;
+        let idx = -1;
+        for (let i = 0; i < LETTERS.length; i++) {
+            if (LETTERS[i] === ch && selectedIndices.indexOf(i) < 0) {
+                idx = i;
+                break;
+            }
+        }
+        if (idx < 0) {
+            haptic(12);
+            return;
+        }
+        e.preventDefault();
+        dismissTutorial();
+        selectedIndices.push(idx);
+        updatePreview();
+        playLetterTick(selectedIndices.length);
+        sceneDirty = true;
+        startLoop();
+    }
+    window.addEventListener('keydown', onKeyDown);
 
     function shakePreview() {
         preview.classList.remove('shake');
@@ -1194,7 +2349,8 @@ async function runLetterLink() {
 
     function spawnSparkles(x, y) {
         const colors = ['#FFF176', '#FFFFFF', '#FFD54F', '#A5D6A7'];
-        for (let i = 0; i < 24; i++) {
+        const count = heatSave ? 8 : 24;
+        for (let i = 0; i < count; i++) {
             const angle = Math.random() * Math.PI * 2;
             const speed = 70 + Math.random() * 180;
             particles.push({
@@ -1202,19 +2358,21 @@ async function runLetterLink() {
                 x, y,
                 vx: Math.cos(angle) * speed,
                 vy: Math.sin(angle) * speed,
-                life: .45 + Math.random() * .4,
-                maxLife: .85,
+                life: .35 + Math.random() * .3,
+                maxLife: .7,
                 size: 4 + Math.random() * 8,
                 color: colors[i % colors.length]
             });
         }
+        sceneDirty = true;
+        startLoop();
     }
 
     function spawnConfetti() {
         const colors = ['#FF6F61', '#FFD54F', '#66BB6A', '#42A5F5', '#AB47BC', '#FFFFFF'];
-        const count = lowPowerDevice ? 70 : 140;
+        const count = heatSave ? 28 : (lowPowerDevice ? 70 : 140);
         for (let i = 0; i < count; i++) {
-            const life = 2.3 + Math.random() * 1.5;
+            const life = (heatSave ? 1.4 : 2.3) + Math.random() * (heatSave ? 0.8 : 1.5);
             particles.push({
                 kind: 'confetti',
                 x: 45 + Math.random() * 630,
@@ -1227,116 +2385,236 @@ async function runLetterLink() {
                 color: colors[i % colors.length],
                 spin: Math.random() * Math.PI * 2,
                 phase: Math.random() * Math.PI * 2,
-                flutter: 24 + Math.random() * 60
+                flutter: heatSave ? 0 : (24 + Math.random() * 60)
             });
         }
+        sceneDirty = true;
+        startLoop();
     }
 
     function drawParticles(dt) {
+        if (!particles.length) return;
         for (let i = particles.length - 1; i >= 0; i--) {
             const p = particles[i];
             p.life -= dt;
             if (p.life <= 0) {
-                particles.splice(i, 1);
+                const last = particles.pop();
+                if (i < particles.length) particles[i] = last;
                 continue;
             }
             p.x += p.vx * dt;
             p.y += p.vy * dt;
             if (p.kind === 'confetti') {
                 p.vy += 180 * dt;
-                p.phase += dt * 6;
-                p.x += Math.sin(p.phase) * p.flutter * dt;
-                p.spin += dt * 8;
+                if (!heatSave) {
+                    p.phase += dt * 6;
+                    p.x += Math.sin(p.phase) * p.flutter * dt;
+                }
+                p.spin += dt * (heatSave ? 4 : 8);
             } else {
                 p.vy += 70 * dt;
             }
             const alpha = Math.min(1, p.life / Math.min(.25, p.maxLife));
-            ctx.save();
             ctx.globalAlpha = alpha;
-            ctx.translate(p.x, p.y);
-            ctx.rotate(p.spin || 0);
             ctx.fillStyle = p.color;
-            if (p.kind === 'confetti') {
+            if (p.kind === 'confetti' && !heatSave) {
+                ctx.save();
+                ctx.translate(p.x, p.y);
+                ctx.rotate(p.spin || 0);
                 ctx.fillRect(-p.size * .34, -p.size * .58, p.size * .68, p.size * 1.16);
+                ctx.restore();
+            } else if (p.kind === 'confetti') {
+                ctx.fillRect(p.x - p.size * .34, p.y - p.size * .58, p.size * .68, p.size * 1.16);
             } else {
+                const s = p.size * 0.55;
+                ctx.fillRect(p.x - s, p.y - s, s * 2, s * 2);
+            }
+        }
+        ctx.globalAlpha = 1;
+    }
+
+    let bgAnimTime = 0;
+    let bgCacheKey = '';
+    let bgCacheCanvas = null;
+    let bgCacheCtx = null;
+    let wheelPlateCache = null;
+    let wheelPlateKey = '';
+    const bgOrbs = heatSave ? [] : Array.from({ length: lowPowerDevice ? 3 : 6 }, (_, i) => ({
+        x: 70 + (i * 91) % 580,
+        y: 140 + (i * 167) % 1180,
+        r: 70 + (i % 4) * 34,
+        speed: 0.22 + (i % 5) * 0.06,
+        phase: i * 1.35,
+        drift: 36 + (i % 3) * 18
+    }));
+
+    function ensureBgCache() {
+        if (!bgCacheCanvas) {
+            bgCacheCanvas = document.createElement('canvas');
+            bgCacheCanvas.width = STAGE_W;
+            bgCacheCanvas.height = STAGE_H;
+            bgCacheCtx = bgCacheCanvas.getContext('2d', { alpha: false });
+            if (bgCacheCtx) {
+                bgCacheCtx.imageSmoothingEnabled = true;
+                bgCacheCtx.imageSmoothingQuality = 'low';
+            }
+        }
+        return bgCacheCtx;
+    }
+
+    function bakeBackgroundCache() {
+        const bctx = ensureBgCache();
+        if (!bctx) return;
+        const wi = worldIndex(currentLevel);
+        const colors = WORLD_FALLBACKS[wi];
+        const style = levelBackgroundStyle(currentLevel);
+        const key = `${playMode}:${currentLevel}:${dailyChallenge && dailyChallenge.dateKey || ''}:${style.assetId}:${worldImageReady[style.assetId] ? 1 : 0}`;
+        if (key === bgCacheKey) return;
+        bgCacheKey = key;
+
+        const gradient = bctx.createLinearGradient(0, 0, STAGE_W, STAGE_H);
+        gradient.addColorStop(0, colors[0]);
+        gradient.addColorStop(0.45, colors[1]);
+        gradient.addColorStop(1, colors[2]);
+        bctx.fillStyle = gradient;
+        bctx.fillRect(0, 0, STAGE_W, STAGE_H);
+
+        const img = worldImageCache[style.assetId];
+        if (img && worldImageReady[style.assetId]) {
+            const zoom = 1.1;
+            const drawW = STAGE_W * zoom;
+            const drawH = STAGE_H * zoom;
+            const dx = (STAGE_W - drawW) / 2;
+            const dy = (STAGE_H - drawH) / 2;
+            bctx.globalAlpha = 0.92;
+            bctx.drawImage(img, dx, dy, drawW, drawH);
+            bctx.globalAlpha = 1;
+            bctx.fillStyle = `hsla(${style.tint}, 55%, 70%, .12)`;
+            bctx.fillRect(0, 0, STAGE_W, STAGE_H);
+            bctx.fillStyle = wi === 5 ? 'rgba(20,20,50,.14)' : 'rgba(246,255,237,.12)';
+            bctx.fillRect(0, 0, STAGE_W, STAGE_H);
+        }
+
+        // Soft vignette baked once — avoids per-frame radial gradients
+        const vx = STAGE_W * 0.5;
+        const vy = STAGE_H * 0.5;
+        const vignette = bctx.createRadialGradient(vx, vy, 240, vx, vy, 980);
+        vignette.addColorStop(0, 'rgba(0,0,0,0)');
+        vignette.addColorStop(1, 'rgba(10,24,16,0.16)');
+        bctx.fillStyle = vignette;
+        bctx.fillRect(0, 0, STAGE_W, STAGE_H);
+    }
+
+    function drawBackground(dt) {
+        bgAnimTime += Math.max(0, dt || 0);
+        bakeBackgroundCache();
+        if (bgCacheCanvas) {
+            ctx.drawImage(bgCacheCanvas, 0, 0);
+        } else {
+            ctx.fillStyle = '#d7ecd0';
+            ctx.fillRect(0, 0, STAGE_W, STAGE_H);
+        }
+
+        // Desktop-only light orb accents; skipped on mobile to cut GPU fill rate
+        if (!heatSave && bgOrbs.length) {
+            const t = bgAnimTime;
+            const wi = worldIndex(currentLevel);
+            ctx.save();
+            ctx.globalCompositeOperation = 'lighter';
+            for (const orb of bgOrbs) {
+                const ox = orb.x + Math.sin(t * orb.speed + orb.phase) * orb.drift;
+                const oy = orb.y + Math.cos(t * orb.speed * 0.9 + orb.phase) * (orb.drift * 1.25);
+                const pulse = 0.6 + Math.sin(t * 0.9 + orb.phase) * 0.25;
+                const radius = orb.r * (0.9 + Math.sin(t * 0.45 + orb.phase) * 0.15);
+                const glow = ctx.createRadialGradient(ox, oy, 0, ox, oy, radius);
+                if (wi === 5) {
+                    glow.addColorStop(0, `rgba(170, 200, 255, ${0.18 * pulse})`);
+                    glow.addColorStop(0.5, `rgba(100, 130, 230, ${0.07 * pulse})`);
+                } else {
+                    glow.addColorStop(0, `rgba(255, 255, 235, ${0.18 * pulse})`);
+                    glow.addColorStop(0.45, accentRgba(0.08 * pulse));
+                }
+                glow.addColorStop(1, 'rgba(255,255,255,0)');
+                ctx.fillStyle = glow;
                 ctx.beginPath();
-                ctx.moveTo(0, -p.size);
-                ctx.lineTo(p.size * .27, -p.size * .27);
-                ctx.lineTo(p.size, 0);
-                ctx.lineTo(p.size * .27, p.size * .27);
-                ctx.lineTo(0, p.size);
-                ctx.lineTo(-p.size * .27, p.size * .27);
-                ctx.lineTo(-p.size, 0);
-                ctx.lineTo(-p.size * .27, -p.size * .27);
-                ctx.closePath();
+                ctx.arc(ox, oy, radius, 0, Math.PI * 2);
                 ctx.fill();
             }
             ctx.restore();
         }
     }
 
-    const LEVEL_BACKGROUND_ASSETS = [
-        'forest_background','beach_background','desert_background','snow_background','city_background',
-        'space_background','meadow_background','garden_background','mountain_background','lake_background',
-        'jungle_background','cave_background','volcano_background','ocean_background','arctic_background',
-        'canyon_background'
-    ];
-
-    function levelBackgroundStyle(level) {
-        const n = Math.max(1, Math.min(150, level)) - 1;
-        return {
-            assetId: LEVEL_BACKGROUND_ASSETS[n % LEVEL_BACKGROUND_ASSETS.length],
-            hue: (n * 37) % 360,
-            tint: (n * 53 + 18) % 360
-        };
-    }
-
-    function drawBackground() {
-        const wi = worldIndex(currentLevel);
-        const colors = WORLD_FALLBACKS[wi];
-        const style = levelBackgroundStyle(currentLevel);
-        const gradient = ctx.createLinearGradient(0, 0, 0, 1560);
-        gradient.addColorStop(0, colors[0]);
-        gradient.addColorStop(.55, colors[1]);
-        gradient.addColorStop(1, colors[2]);
-        ctx.fillStyle = gradient;
-        ctx.fillRect(0, 0, 720, 1560);
-        const img = worldImageCache[style.assetId];
-        if (img && worldImageReady[style.assetId]) {
-            const brightness = Math.max(60, Math.min(130, Number(cfg.backgroundBrightness) || 100)) / 100;
-            ctx.save();
-            ctx.filter = `hue-rotate(${style.hue}deg) saturate(1.12) brightness(${brightness})`;
-            ctx.drawImage(img, 0, 0, 720, 1560);
-            ctx.filter = 'none';
-            ctx.fillStyle = `hsla(${style.tint}, 62%, 82%, .10)`;
-            ctx.fillRect(0, 0, 720, 1560);
-            ctx.fillStyle = wi === 5 ? 'rgba(20,20,50,.10)' : 'rgba(246,255,237,.10)';
-            ctx.fillRect(0, 0, 720, 1560);
-            ctx.restore();
+    function ensureWheelPlate(wr) {
+        const key = `${Math.round(wr * 10)}`;
+        if (wheelPlateCache && wheelPlateKey === key) return wheelPlateCache;
+        wheelPlateKey = key;
+        const size = Math.ceil((wr + 42) * 2 + 28);
+        const plate = document.createElement('canvas');
+        plate.width = size;
+        plate.height = size;
+        const pctx = plate.getContext('2d');
+        if (!pctx) return null;
+        const c = size / 2;
+        pctx.beginPath();
+        pctx.arc(c, c, wr + 42, 0, Math.PI * 2);
+        pctx.fillStyle = 'rgba(255,255,255,0.60)';
+        if (useCanvasShadows) {
+            pctx.shadowColor = 'rgba(34,75,41,0.16)';
+            pctx.shadowBlur = 24;
+            pctx.shadowOffsetY = 8;
         }
+        pctx.fill();
+        pctx.shadowColor = 'transparent';
+        pctx.strokeStyle = 'rgba(255,255,255,0.74)';
+        pctx.lineWidth = 2;
+        pctx.stroke();
+        wheelPlateCache = plate;
+        return plate;
     }
+
+    const fontCache = Object.create(null);
+    function cachedFont(px) {
+        const key = px | 0;
+        return fontCache[key] || (fontCache[key] = `700 ${key}px 'Fredoka', sans-serif`);
+    }
+    const drawnCellKeys = new Set();
 
     function drawWordGrid(dt) {
-        for (const row of wordRows) {
+        const fillAccent = accentColor();
+        drawnCellKeys.clear();
+        for (let ri = 0; ri < wordRows.length; ri++) {
+            const row = wordRows[ri];
             if (row.flashT > 0) row.flashT = Math.max(0, row.flashT - dt);
-            for (const l of row.letters) {
+            const flash = row.flashT > 0 ? 0.4 * (row.flashT / 0.4) : 0;
+            const letters = row.letters;
+            for (let li = 0; li < letters.length; li++) {
+                const l = letters[li];
                 if (l.animating) {
+                    sceneDirty = true;
                     l.animT += dt * 3;
                     if (l.animT >= 1) {
                         l.animT = 1;
                         l.animating = false;
                     }
                 }
-                if (l.fly) l.fly.t = Math.min(1, l.fly.t + dt * 2.8);
+                const fly = l.fly;
+                if (fly) {
+                    fly.t = Math.min(1, fly.t + dt * 2.8);
+                    if (fly.t >= 1) l.fly = null;
+                }
+
+                // Shared crossings share a board cell — draw once per frame.
+                const cellId = l.cellX * 1024 + l.cellY;
+                if (drawnCellKeys.has(cellId)) continue;
+                drawnCellKeys.add(cellId);
 
                 ctx.save();
                 const targetCx = l.x + l.w / 2;
                 const targetCy = l.y + l.h / 2;
-                const flyT = l.fly ? l.fly.t : 1;
+                const flyT = fly ? fly.t : 1;
                 const flyEase = 1 - Math.pow(1 - flyT, 3);
-                const cx = l.fly ? l.fly.x + (targetCx - l.fly.x) * flyEase : targetCx;
-                const cy = l.fly ? l.fly.y + (targetCy - l.fly.y) * flyEase : targetCy;
-                if (l.fly && flyT >= 1) l.fly = null;
+                const cx = fly ? fly.x + (targetCx - fly.x) * flyEase : targetCx;
+                const cy = fly ? fly.y + (targetCy - fly.y) * flyEase : targetCy;
                 let scale = 1;
                 if (l.filled && l.animT >= 0 && l.animT < 1) {
                     const t = l.animT;
@@ -1348,8 +2626,7 @@ async function runLetterLink() {
 
                 ctx.translate(cx, cy);
                 ctx.scale(scale, scale);
-                const flash = row.flashT > 0 ? 0.4 * (row.flashT / 0.4) : 0;
-                const flyScale = l.fly ? .72 + .28 * flyEase : 1;
+                const flyScale = fly && flyT < 1 ? .72 + .28 * flyEase : 1;
                 ctx.scale(flyScale, flyScale);
                 const r = Math.min(12, l.w * 0.22);
                 ctx.beginPath();
@@ -1366,29 +2643,31 @@ async function runLetterLink() {
                     ctx.closePath();
                 }
 
-                ctx.shadowColor = 'rgba(30,65,34,0.18)';
-                ctx.shadowBlur = 10;
-                ctx.shadowOffsetY = 4;
+                if (useCanvasShadows) {
+                    ctx.shadowColor = 'rgba(30,65,34,0.18)';
+                    ctx.shadowBlur = 10;
+                    ctx.shadowOffsetY = 4;
+                }
                 if (l.filled && l.animT >= 0) {
-                    ctx.fillStyle = accentColor();
+                    ctx.fillStyle = fillAccent;
                     ctx.fill();
                     if (flash > 0) {
                         ctx.fillStyle = `rgba(255,255,255,${flash * 0.55})`;
                         ctx.fill();
                     }
-                    ctx.shadowColor = 'transparent';
-                    ctx.strokeStyle = accentColor();
+                    if (useCanvasShadows) ctx.shadowColor = 'transparent';
+                    ctx.strokeStyle = fillAccent;
                     ctx.lineWidth = 2;
                     ctx.stroke();
                     ctx.fillStyle = '#fff';
-                    ctx.font = `700 ${Math.max(13, Math.round(l.w * 0.55))}px 'Fredoka', sans-serif`;
+                    ctx.font = cachedFont(Math.max(13, Math.round(l.w * 0.55)));
                     ctx.textAlign = 'center';
                     ctx.textBaseline = 'middle';
                     ctx.fillText(l.char, 0, 2);
                 } else {
                     ctx.fillStyle = 'rgba(255,255,255,0.78)';
                     ctx.fill();
-                    ctx.shadowColor = 'transparent';
+                    if (useCanvasShadows) ctx.shadowColor = 'transparent';
                     ctx.strokeStyle = 'rgba(255,255,255,0.92)';
                     ctx.lineWidth = 2.5;
                     ctx.stroke();
@@ -1399,35 +2678,43 @@ async function runLetterLink() {
     }
 
     function drawWheel(dt) {
-        computeLetterPositions();
+        if (letterPosDirty || shuffleActive || lastDrawnShuffle !== shuffleRotation) {
+            computeLetterPositions();
+        }
         const wr = wheelRadius();
         const lr = letterRadius();
         const fs = letterFontSize();
 
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(WHEEL_CX, WHEEL_CY, wr + 42, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(255,255,255,0.60)';
-        ctx.shadowColor = 'rgba(34,75,41,0.16)';
-        ctx.shadowBlur = 24;
-        ctx.shadowOffsetY = 8;
-        ctx.fill();
-        ctx.shadowColor = 'transparent';
-        ctx.strokeStyle = 'rgba(255,255,255,0.74)';
-        ctx.lineWidth = 2;
-        ctx.stroke();
-        ctx.restore();
+        const plate = ensureWheelPlate(wr);
+        if (plate) {
+            const half = plate.width / 2;
+            ctx.drawImage(plate, WHEEL_CX - half, WHEEL_CY - half);
+        } else {
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(WHEEL_CX, WHEEL_CY, wr + 42, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(255,255,255,0.60)';
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(255,255,255,0.74)';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            ctx.restore();
+        }
 
-        if (selectedIndices.length > 0) {
+        const wheelAccent = accentColor();
+        const selectedCount = selectedIndices.length;
+        if (selectedCount > 0) {
             ctx.save();
             ctx.lineWidth = lineThick();
-            ctx.strokeStyle = accentColor();
+            ctx.strokeStyle = wheelAccent;
             ctx.lineCap = 'round';
             ctx.lineJoin = 'round';
-            ctx.shadowColor = accentRgba(0.72);
-            ctx.shadowBlur = 22;
+            if (useCanvasShadows) {
+                ctx.shadowColor = accentRgba(0.72);
+                ctx.shadowBlur = 22;
+            }
             ctx.beginPath();
-            for (let i = 0; i < selectedIndices.length; i++) {
+            for (let i = 0; i < selectedCount; i++) {
                 const lp = letterPositions[selectedIndices[i]];
                 if (i === 0) ctx.moveTo(lp.x, lp.y);
                 else ctx.lineTo(lp.x, lp.y);
@@ -1437,12 +2724,23 @@ async function runLetterLink() {
             ctx.restore();
         }
 
+        const wheelFont = cachedFont(Math.min(fs, Math.round(lr * 1.05)));
+        const selectedGlow = selectedCount ? accentRgba(.38) : null;
+        let scalesSettling = false;
         for (let i = 0; i < LETTERS.length; i++) {
             const lp = letterPositions[i];
-            const selected = selectedIndices.includes(i);
+            // Wheel size is tiny (≤8); includes beats allocating a Set every frame.
+            let selected = false;
+            if (selectedCount) {
+                for (let s = 0; s < selectedCount; s++) {
+                    if (selectedIndices[s] === i) { selected = true; break; }
+                }
+            }
             const targetScale = selected ? 1.12 : 1;
             const currentScale = letterVisualScales[i] || 1;
-            letterVisualScales[i] = currentScale + (targetScale - currentScale) * (1 - Math.exp(-Math.max(0, dt) * 18));
+            const nextScale = currentScale + (targetScale - currentScale) * (1 - Math.exp(-Math.max(0, dt) * 18));
+            if (Math.abs(nextScale - targetScale) > 0.002) scalesSettling = true;
+            letterVisualScales[i] = Math.abs(nextScale - targetScale) <= 0.002 ? targetScale : nextScale;
             const scale = letterVisualScales[i];
 
             ctx.save();
@@ -1450,37 +2748,88 @@ async function runLetterLink() {
             ctx.scale(scale, scale);
             ctx.beginPath();
             ctx.arc(0, 0, lr, 0, Math.PI * 2);
-            ctx.shadowColor = selected ? accentRgba(.38) : 'rgba(28,56,32,.15)';
-            ctx.shadowBlur = selected ? 18 : 9;
-            ctx.shadowOffsetY = 5;
-            ctx.fillStyle = selected ? accentColor() : 'rgba(255,255,255,0.88)';
+            if (useCanvasShadows) {
+                ctx.shadowColor = selected ? selectedGlow : 'rgba(28,56,32,.15)';
+                ctx.shadowBlur = selected ? 18 : 9;
+                ctx.shadowOffsetY = 5;
+            }
+            ctx.fillStyle = selected ? wheelAccent : 'rgba(255,255,255,0.92)';
             ctx.fill();
-            ctx.shadowColor = 'transparent';
-            ctx.strokeStyle = selected ? accentColor() : 'rgba(90,137,83,0.34)';
+            if (useCanvasShadows) ctx.shadowColor = 'transparent';
+            ctx.strokeStyle = selected ? wheelAccent : 'rgba(90,137,83,0.38)';
             ctx.lineWidth = 3;
             ctx.stroke();
             ctx.fillStyle = selected ? '#fff' : '#2E3A2E';
-            ctx.font = `700 ${Math.min(fs, Math.round(lr * 1.05))}px 'Fredoka', sans-serif`;
+            ctx.font = wheelFont;
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
             ctx.fillText(LETTERS[i], 0, 2);
             ctx.restore();
         }
+        if (scalesSettling || selectedCount) sceneDirty = true;
     }
 
     await loadProgress();
     highestUnlockedLevel = Math.max(1, Math.min(150, Math.max(highestUnlockedLevel, currentLevel)));
     currentLevel = Math.max(1, Math.min(highestUnlockedLevel, currentLevel));
     coinCountEl.textContent = String(coins);
+
+    if (pendingActivePlay && pendingActivePlay.mode === 'daily' && typeof getDailyChallenge === 'function') {
+        const dateKey = typeof pendingActivePlay.dateKey === 'string' && DATE_KEY_RE.test(pendingActivePlay.dateKey)
+            ? pendingActivePlay.dateKey
+            : (typeof dateKeyFromDate === 'function' ? dateKeyFromDate() : '');
+        if (dateKey) {
+            const [y, m, d] = dateKey.split('-').map(Number);
+            dailyChallenge = getDailyChallenge(new Date(y, m - 1, d));
+            playMode = 'daily';
+        }
+    } else if (pendingActivePlay && typeof pendingActivePlay.level === 'number') {
+        currentLevel = Math.max(1, Math.min(highestUnlockedLevel, pendingActivePlay.level));
+        playMode = 'campaign';
+        dailyChallenge = null;
+    }
+    pendingActivePlay = null;
+
+    suppressRunCapture = true;
     applyLevelDefinition(currentLevel);
+    restoreRunProgress();
+    resumeCompletionIfNeeded();
+    suppressRunCapture = false;
     showTutorialForLevel();
     syncVolumeControls();
+    syncDailyCard();
     renderLevelMap();
     renderWordsCard();
 
+    window.addEventListener('pagehide', () => { saveProgress(); });
+
+    // --- RAF loop (heat-save idles fully; desktop orbs pulse via ORB_PULSE_MS) ---
     let lastTime = 0;
+    let lastFrameTime = 0;
     let rafId = 0;
     let loopRunning = false;
+    let orbPulseTimer = 0;
+
+    function sceneNeedsAnim() {
+        if (sceneDirty || shuffleActive || dragging || particles.length || fadeDirection !== 0 || layoutDirty) {
+            return true;
+        }
+        for (let i = 0; i < letterVisualScales.length; i++) {
+            const scale = letterVisualScales[i];
+            if (scale != null && Math.abs(scale - 1) > 0.002) return true;
+        }
+        for (let ri = 0; ri < wordRows.length; ri++) {
+            const row = wordRows[ri];
+            if (row.flashT > 0) return true;
+            const letters = row.letters;
+            for (let li = 0; li < letters.length; li++) {
+                const l = letters[li];
+                if (l.animating || (l.fly && l.fly.t < 1)) return true;
+            }
+        }
+        // Desktop orbs are pulsed by a low-rate timer (not a permanent 60fps spin).
+        return false;
+    }
 
     function gameLoop(timestamp) {
         rafId = 0;
@@ -1489,28 +2838,49 @@ async function runLetterLink() {
             return;
         }
         loopRunning = true;
-        const dt = Math.min((timestamp - lastTime) / 1000, 0.11);
+
+        const elapsed = timestamp - lastFrameTime;
+        if (elapsed < targetFrameMs - 1) {
+            rafId = requestAnimationFrame(gameLoop);
+            return;
+        }
+
+        const active = sceneNeedsAnim();
+        if (!active && heatSave) {
+            // Stop the loop entirely while idle — biggest mobile thermal win
+            loopRunning = false;
+            rafId = 0;
+            return;
+        }
+
+        const dt = Math.min((timestamp - lastTime) / 1000, MAX_DT);
         lastTime = timestamp;
+        lastFrameTime = timestamp;
+        sceneDirty = false;
 
         if (shuffleActive) {
             shuffleElapsed += dt;
             const t = Math.min(1, shuffleElapsed / shuffleDuration);
             const eased = 1 - Math.pow(1 - t, 3);
             shuffleRotation = shuffleStart + (shuffleTarget - shuffleStart) * eased;
+            letterPosDirty = true;
+            sceneDirty = true;
             if (t >= 1) {
                 shuffleRotation = shuffleTarget % (Math.PI * 2);
                 shuffleActive = false;
+                letterPosDirty = true;
             }
         }
         if (layoutDirty) computeBoxLayout();
 
-        ctx.clearRect(0, 0, 720, 1560);
-        drawBackground();
+        ctx.clearRect(0, 0, STAGE_W, STAGE_H);
+        drawBackground(dt);
         drawWordGrid(dt);
         drawParticles(dt);
         drawWheel(dt);
         if (fadeDirection !== 0) {
             fadeAlpha += fadeDirection * dt * 3.2;
+            sceneDirty = true;
             if (fadeAlpha >= .72) {
                 fadeAlpha = .72;
                 fadeDirection = -1;
@@ -1519,7 +2889,7 @@ async function runLetterLink() {
                 fadeDirection = 0;
             }
             ctx.fillStyle = `rgba(255,255,255,${fadeAlpha})`;
-            ctx.fillRect(0, 0, 720, 1560);
+            ctx.fillRect(0, 0, STAGE_W, STAGE_H);
         }
 
         rafId = requestAnimationFrame(gameLoop);
@@ -1528,11 +2898,23 @@ async function runLetterLink() {
     function startLoop() {
         if (loopRunning || rafId) return;
         lastTime = performance.now();
+        lastFrameTime = 0;
+        sceneDirty = true;
         rafId = requestAnimationFrame(gameLoop);
+    }
+
+    // Soft desktop orbs at ~11fps while idle — avoids a permanent 60fps battery drain.
+    if (!heatSave && bgOrbs.length) {
+        orbPulseTimer = window.setInterval(() => {
+            if (document.hidden || dragging || shuffleActive || particles.length || fadeDirection !== 0) return;
+            sceneDirty = true;
+            startLoop();
+        }, ORB_PULSE_MS);
     }
 
     document.addEventListener('visibilitychange', () => {
         if (document.hidden) {
+            saveProgress();
             if (rafId) cancelAnimationFrame(rafId);
             rafId = 0;
             loopRunning = false;
@@ -1540,6 +2922,7 @@ async function runLetterLink() {
                 try { speechSynthesis.cancel(); } catch (_) { /* ignore */ }
             }
         } else {
+            refreshCanvasMetrics();
             if (typeof window.fitLetterLinkWorld === 'function') window.fitLetterLinkWorld();
             startLoop();
         }

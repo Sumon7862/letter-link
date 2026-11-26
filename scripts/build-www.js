@@ -29,6 +29,7 @@ fs.mkdirSync(out, { recursive: true });
 
 const files = [
     'index.html',
+    'privacy-policy.html',
     'manifest.webmanifest',
     'capacitor.config.json'
 ];
