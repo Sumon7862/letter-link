@@ -1,5 +1,5 @@
 /**
- * Full-screen brand opening with smooth enter / leave into the game.
+ * App splash screen (Play page). Native logo splash is skipped.
  */
 (function () {
     const opening = document.getElementById('opening-screen');
@@ -9,19 +9,57 @@
 
     if (!opening || !playButton) return;
 
-    // Viewport starts with is-booting in HTML; keep it until Play finishes boot.
     if (viewport) {
         viewport.classList.add('is-booting');
+        viewport.classList.remove('is-revealing');
         viewport.setAttribute('data-boot', '1');
     }
     opening.removeAttribute('hidden');
     opening.setAttribute('aria-hidden', 'false');
     opening.classList.add('is-entering');
 
+    // Native splash is held until the early boot script (or this backup) dismisses it.
+    let splashDismissed = false;
+    function dismissNativeSplash() {
+        if (splashDismissed) return;
+        const tryDismiss = () => {
+            try {
+                if (window.LetterLinkSplash && typeof window.LetterLinkSplash.dismiss === 'function') {
+                    window.LetterLinkSplash.dismiss();
+                    return true;
+                }
+            } catch (_) { /* web */ }
+            return false;
+        };
+        if (tryDismiss()) {
+            splashDismissed = true;
+            return;
+        }
+        let tries = 0;
+        const timer = window.setInterval(() => {
+            if (tryDismiss() || ++tries > 60) {
+                window.clearInterval(timer);
+                splashDismissed = true;
+            }
+        }, 50);
+    }
+    const logo = opening.querySelector('.opening-logo');
+    const revealThenDismiss = () => {
+        window.requestAnimationFrame(() => window.requestAnimationFrame(dismissNativeSplash));
+    };
+    if (logo && !logo.complete) {
+        logo.addEventListener('load', revealThenDismiss, { once: true });
+        logo.addEventListener('error', revealThenDismiss, { once: true });
+        window.setTimeout(revealThenDismiss, 1000);
+    } else {
+        revealThenDismiss();
+    }
+    window.setTimeout(dismissNativeSplash, 3200);
+
     let starting = false;
 
-    function wait(ms) {
-        return new Promise(resolve => window.setTimeout(resolve, ms));
+    function nextFrame() {
+        return new Promise(resolve => window.requestAnimationFrame(() => resolve()));
     }
 
     function waitForTransition(el, fallbackMs) {
@@ -47,11 +85,8 @@
         if (starting) return;
         starting = true;
         playButton.disabled = true;
-        if (ctaLabel) ctaLabel.textContent = 'Loading…';
-        else playButton.textContent = 'Loading…';
 
         try {
-            // Boot the game while splash stays fully opaque and viewport stays hidden.
             if (typeof window.fitLetterLinkWorld === 'function') {
                 window.fitLetterLinkWorld();
             }
@@ -62,15 +97,17 @@
             }
 
             if (viewport) {
+                viewport.classList.add('is-revealing');
                 viewport.classList.remove('is-booting');
                 viewport.removeAttribute('data-boot');
             }
 
+            await nextFrame();
+            await nextFrame();
             opening.classList.remove('is-entering');
             void opening.offsetWidth;
             opening.classList.add('is-leaving');
-            await waitForTransition(opening, 780);
-            await wait(40);
+            await waitForTransition(opening, 400);
         } catch (error) {
             console.error('[Letter Link] Failed to start:', error);
             opening.classList.remove('is-leaving');
@@ -80,13 +117,20 @@
             starting = false;
             if (viewport) {
                 viewport.classList.add('is-booting');
+                viewport.classList.remove('is-revealing');
                 viewport.setAttribute('data-boot', '1');
             }
             const title = document.getElementById('level-title');
             if (title) title.textContent = 'Load error — check console';
+            const hud = document.getElementById('level-hud-value');
+            if (hud) hud.textContent = 'ERR';
             return;
         }
 
+        if (viewport) {
+            viewport.classList.remove('is-revealing');
+            viewport.style.pointerEvents = '';
+        }
         opening.hidden = true;
         opening.setAttribute('aria-hidden', 'true');
     }

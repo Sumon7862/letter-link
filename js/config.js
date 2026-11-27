@@ -51,8 +51,8 @@ window.gameConfig = {
         arctic: '#64A5C6',
         canyon: '#C96343'
     },
-    masterVolume: 80,
-    sfxVolume: 80,
+    masterVolume: 50,
+    sfxVolume: 50,
     enableTutorial: true,
     enableHaptics: true
 };

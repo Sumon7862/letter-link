@@ -29,11 +29,14 @@ function exists(rel) {
     'js/config.js',
     'js/assets.js',
     'js/lib.js',
+    'js/bonus-lexicon.js',
     'js/levels.js',
     'js/dictionary.js',
     'js/game.js',
     'js/scale.js',
     'js/opening.js',
+    'js/exit.js',
+    'js/update.js',
     'js/main.js'
 ].forEach(file => {
     try {
@@ -51,6 +54,9 @@ try {
     const sandbox = { window: {}, console };
     sandbox.window = sandbox;
     vm.createContext(sandbox);
+    if (exists('js/bonus-lexicon.js')) {
+        vm.runInContext(read('js/bonus-lexicon.js'), sandbox);
+    }
     vm.runInContext(read('js/levels.js'), sandbox);
     const data = sandbox.window.LetterLinkData || sandbox.LetterLinkData;
     if (!data || !Array.isArray(data.LEVELS) || data.LEVELS.length !== 150) {
@@ -81,6 +87,30 @@ try {
             else ok(`daily challenge ok (${daily.words.length} words)`);
         }
     }
+    const bonus = data.BONUS_DICTIONARY;
+    if (!bonus || typeof bonus.has !== 'function' || typeof bonus.size !== 'number') {
+        fail('bonus dictionary export');
+    } else {
+        const mustHave = ['POST', 'PEAL', 'DRAG', 'MART', 'SAME', 'SEAR', 'PLAY', 'GAME', 'WORD', 'LINK'];
+        const missing = mustHave.filter(w => !bonus.has(w));
+        if (missing.length) fail('bonus dictionary missing', missing.join(','));
+        else ok(`bonus dictionary ok (${bonus.size} words)`);
+        if (bonus.size < 5000) {
+            fail('bonus dictionary size', bonus.size);
+        } else {
+            ok('bonus dictionary size healthy');
+        }
+        const junk = ['ANI', 'AIN', 'ARF', 'BRR', 'AAA', 'AOL', 'BMW', 'BBC'].filter(w => bonus.has(w));
+        if (junk.length) fail('bonus junk words', junk.join(','));
+        else ok('bonus junk words filtered');
+        const lenCounts = { 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0 };
+        for (const w of bonus) {
+            if (lenCounts[w.length] !== undefined) lenCounts[w.length] += 1;
+        }
+        const thin = Object.entries(lenCounts).filter(([, n]) => n < 30).map(([l]) => l);
+        if (thin.length) fail('bonus length coverage', thin.join(','));
+        else ok(`bonus lengths 2-8 covered (${Object.values(lenCounts).join('/')})`);
+    }
 } catch (error) {
     fail('levels load', error.message);
 }
@@ -91,6 +121,8 @@ const html = read('index.html');
     'play-button',
     'game-canvas',
     'coin-display',
+    'level-display',
+    'level-hud-value',
     'speak-word-button',
     'main-words-card',
     'bonus-words-card',
@@ -231,7 +263,7 @@ if (/LetterLinkTTS/.test(mainJava) && /TextToSpeech/.test(mainJava)) {
 [
     'opening-screen', 'completion-overlay', 'tutorial-overlay', 'settings-overlay',
     'level-map-overlay', 'left-dock', 'right-dock', 'word-preview', 'feedback-toast',
-    'privacy-overlay', 'privacy-policy-button'
+    'privacy-overlay', 'privacy-policy-button', 'exit-confirm-overlay', 'update-offer-overlay'
 ].forEach(id => {
     if (htmlSrc.includes(`id="${id}"`)) ok(`phase6 ui #${id}`);
     else fail(`phase6 ui #${id}`);

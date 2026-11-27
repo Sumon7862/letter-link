@@ -1,4 +1,4 @@
-# Generate Play-ready Android icons, splash, and store feature graphic from the logo.
+﻿# Generate Play-ready Android icons, splash, and store feature graphic from the logo.
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 
@@ -26,7 +26,7 @@ function Save-Png($bmp, $path) {
     $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
 }
 
-$brand = [System.Drawing.Color]::FromArgb(255, 143, 217, 184) # #8FD9B8
+$brand = [System.Drawing.Color]::FromArgb(255, 47, 123, 255) # #2F7BFF — logo blue
 $logo = [System.Drawing.Image]::FromFile((Resolve-Path $logoPath))
 
 function Draw-CenteredLogo($g, $canvasW, $canvasH, $padRatio) {

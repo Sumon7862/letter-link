@@ -1,9 +1,9 @@
 # Play Store launch checklist — Letter Link
 
 ## Done in this repo
-- [x] `targetSdkVersion` 35 / `minSdkVersion` 23
-- [x] Application id `com.letterlink.game`
-- [x] Version `1.0.0` (`versionCode` 1)
+- [x] `targetSdkVersion` 36 / `minSdkVersion` 24
+- [x] Application id `com.letterlink.wordpuzzle`
+- [x] Version `1.0.2` (`versionCode` 3)
 - [x] Release signing wired via `android/keystore.properties`
 - [x] Branded launcher icons + splash
 - [x] Privacy policy file (`privacy-policy.html`)
@@ -31,7 +31,7 @@ npm run android:bundle   # needs JDK 21 (Capacitor 7)
 
 AAB output:
 - `android/app/build/outputs/bundle/release/app-release.aab`
-- `play-store/release/LetterLink-1.0.0.aab` (copy)
+- `play-store/release/LetterLink-1.0.2.aab` (copy)
 
 ## Notes
 - Capacitor 7 requires **JDK 21** (Microsoft OpenJDK 21 is fine).

@@ -82,6 +82,9 @@ async function runLetterLink() {
     const completionCoins = document.getElementById('completion-coins');
     const nextLevelButton = document.getElementById('next-level-button');
     const levelTitle = document.getElementById('level-title');
+    const levelDisplay = document.getElementById('level-display');
+    const levelHudValue = document.getElementById('level-hud-value');
+    const levelHudKicker = levelDisplay ? levelDisplay.querySelector('.level-hud-kicker') : null;
     const hintButton = document.getElementById('hint-button');
     const revealButton = document.getElementById('reveal-button');
     const mapButton = document.getElementById('map-button');
@@ -156,8 +159,8 @@ async function runLetterLink() {
     revealCostLabel.textContent = String(revealCost);
     const levelCompletionReward = Math.max(0, cfgNumber('levelClearReward', 10));
     let coins = initialCoins;
-    let masterVolume = Math.max(0, Math.min(100, Number.isFinite(Number(cfg.masterVolume)) ? Number(cfg.masterVolume) : 80)) / 100;
-    let sfxVolume = Math.max(0, Math.min(100, Number.isFinite(Number(cfg.sfxVolume)) ? Number(cfg.sfxVolume) : 80)) / 100;
+    let masterVolume = Math.max(0, Math.min(100, Number.isFinite(Number(cfg.masterVolume)) ? Number(cfg.masterVolume) : 50)) / 100;
+    let sfxVolume = Math.max(0, Math.min(100, Number.isFinite(Number(cfg.sfxVolume)) ? Number(cfg.sfxVolume) : 50)) / 100;
     let hapticsEnabled = cfg.enableHaptics !== false;
     let tutorialDismissed = false;
 
@@ -191,7 +194,30 @@ async function runLetterLink() {
     let letterPosDirty = true;
     let lastDrawnShuffle = NaN;
     coinCountEl.textContent = String(coins);
-    levelTitle.textContent = String(currentLevel);
+
+    function setPlayingLevelHud(value, options = {}) {
+        const text = String(value || '');
+        const title = options.title || '';
+        const modeLabel = options.modeLabel || 'LEVEL';
+        const isDaily = Boolean(options.daily);
+        if (levelTitle) {
+            levelTitle.textContent = text;
+            levelTitle.title = title;
+        }
+        if (levelHudValue) levelHudValue.textContent = text;
+        if (levelHudKicker) levelHudKicker.textContent = modeLabel;
+        if (levelDisplay) {
+            levelDisplay.title = title || modeLabel;
+            levelDisplay.classList.toggle('is-daily', isDaily);
+            levelDisplay.setAttribute('aria-label', `Level ${text}. Open level map.`);
+        }
+        const mapModeLabel = mapButton
+            ? [...mapButton.querySelectorAll('small')].find(el => el.id !== 'level-title')
+            : null;
+        if (mapModeLabel) mapModeLabel.textContent = modeLabel;
+    }
+
+    setPlayingLevelHud(String(currentLevel), { title: `Level ${currentLevel}` });
 
     function normalizeLearnedMeta(meta) {
         if (typeof meta === 'string' && DATE_KEY_RE.test(meta)) return meta;
@@ -581,7 +607,9 @@ async function runLetterLink() {
                 }
                 hydrateLearned(learnedMain, state.learnedMain);
                 hydrateLearned(learnedBonus, state.learnedBonus);
-                if (playMode !== 'daily') levelTitle.textContent = String(currentLevel);
+                if (playMode !== 'daily') {
+                    setPlayingLevelHud(String(currentLevel), { title: `Level ${currentLevel}` });
+                }
                 lib.log(`Progress loaded: Level ${currentLevel}, Coins ${coins}, Words ${learnedMain.size}/${learnedBonus.size}`);
             } else {
                 gameStartedOn = typeof dateKeyFromDate === 'function' ? dateKeyFromDate() : gameStartedOn;
@@ -620,18 +648,18 @@ async function runLetterLink() {
         learnedBonus.clear();
         const configMasterVol = Number(cfg.masterVolume);
         const configSfxVol = Number(cfg.sfxVolume);
-        masterVolume = Math.max(0, Math.min(100, Number.isFinite(configMasterVol) ? configMasterVol : 80)) / 100;
-        sfxVolume = Math.max(0, Math.min(100, Number.isFinite(configSfxVol) ? configSfxVol : 80)) / 100;
+        masterVolume = Math.max(0, Math.min(100, Number.isFinite(configMasterVol) ? configMasterVol : 50)) / 100;
+        sfxVolume = Math.max(0, Math.min(100, Number.isFinite(configSfxVol) ? configSfxVol : 50)) / 100;
         hapticsEnabled = cfg.enableHaptics !== false;
 
         coinCountEl.textContent = String(coins);
-        levelTitle.textContent = String(currentLevel);
+        setPlayingLevelHud(String(currentLevel), { title: `Level ${currentLevel}` });
         syncVolumeControls();
         resetLevelState();
         applyLevelDefinition(1);
         showTutorialForLevel();
         completionOverlay.classList.remove('show');
-        mapOverlay.classList.remove('show');
+        closeLevelMap();
         if (typeof closeDailyCalendar === 'function') closeDailyCalendar();
         renderLevelMap();
         renderWordsCard();
@@ -969,20 +997,21 @@ async function runLetterLink() {
         computeBoxLayout();
         computeLetterPositions();
         letterVisualScales.length = 0;
-        const mapModeLabel = mapButton
-            ? [...mapButton.querySelectorAll('small')].find(el => el.id !== 'level-title')
-            : null;
         if (playMode === 'daily' && dailyChallenge) {
             const key = dailyChallenge.dateKey || '';
             const dayNum = Number(String(key).slice(-2)) || 1;
             const mon = (MONTH_SHORT && MONTH_SHORT[Number(String(key).slice(5, 7)) - 1]) || '';
-            levelTitle.textContent = mon ? `${dayNum} ${mon}` : String(dayNum);
-            levelTitle.title = `Daily Challenge · ${dailyChallenge.dateLabel || key} · ${ANSWERS.length} words`;
-            if (mapModeLabel) mapModeLabel.textContent = 'DAILY';
+            const label = mon ? `${dayNum} ${mon}` : String(dayNum);
+            setPlayingLevelHud(label, {
+                title: `Daily Challenge · ${dailyChallenge.dateLabel || key} · ${ANSWERS.length} words`,
+                modeLabel: 'DAILY',
+                daily: true
+            });
         } else {
-            levelTitle.textContent = String(level);
-            levelTitle.title = `Level ${level} · ${worldName(level)}`;
-            if (mapModeLabel) mapModeLabel.textContent = 'LEVEL';
+            setPlayingLevelHud(String(level), {
+                title: `Level ${level} · ${worldName(level)}`,
+                modeLabel: 'LEVEL'
+            });
         }
         if (typeof syncDailyCard === 'function') syncDailyCard();
         invalidateAccentCache();
@@ -1705,7 +1734,6 @@ async function runLetterLink() {
             const card = document.createElement('section');
             card.className = 'world-card';
             card.style.background = `linear-gradient(135deg,${WORLD_FALLBACKS[wi][0]},${WORLD_FALLBACKS[wi][2]})`;
-            card.style.boxShadow = '0 7px 20px rgba(24,45,30,.14)';
             const heading = document.createElement('div');
             heading.className = 'world-heading';
             const title = document.createElement('span');
@@ -1737,7 +1765,7 @@ async function runLetterLink() {
                 if (unlocked) {
                     button.addEventListener('click', () => {
                         if (completed) {
-                            mapOverlay.classList.remove('show');
+                            closeLevelMap();
                             openCompletionReview(level, `Level ${level}`, () => selectLevel(level, { fresh: true }));
                             return;
                         }
@@ -1788,7 +1816,7 @@ async function runLetterLink() {
         }
         suppressRunCapture = false;
         showTutorialForLevel();
-        mapOverlay.classList.remove('show');
+        closeLevelMap();
         await saveProgress();
     }
 
@@ -1825,7 +1853,7 @@ async function runLetterLink() {
             resumeCompletionIfNeeded();
         }
         suppressRunCapture = false;
-        mapOverlay.classList.remove('show');
+        closeLevelMap();
         settingsOverlay.classList.remove('show');
         completionOverlay.classList.remove('show');
         closeDailyCalendar();
@@ -1835,13 +1863,24 @@ async function runLetterLink() {
     }
     window.LetterLinkStartDaily = startDailyChallenge;
 
-    mapButton.addEventListener('click', () => {
+    function openLevelMap() {
         renderLevelMap();
         mapOverlay.classList.add('show');
-    });
-    closeMapButton.addEventListener('click', () => mapOverlay.classList.remove('show'));
+        mapOverlay.setAttribute('aria-hidden', 'false');
+    }
+
+    function closeLevelMap() {
+        mapOverlay.classList.remove('show');
+        mapOverlay.setAttribute('aria-hidden', 'true');
+    }
+
+    if (levelDisplay) {
+        levelDisplay.addEventListener('click', openLevelMap);
+    }
+    mapButton.addEventListener('click', openLevelMap);
+    closeMapButton.addEventListener('click', closeLevelMap);
     mapOverlay.addEventListener('click', e => {
-        if (e.target === mapOverlay) mapOverlay.classList.remove('show');
+        if (e.target === mapOverlay) closeLevelMap();
     });
 
     function shuffleLetters() {
@@ -1895,8 +1934,7 @@ async function runLetterLink() {
         }
         if (currentLevel >= 150) {
             completionOverlay.classList.remove('show');
-            renderLevelMap();
-            mapOverlay.classList.add('show');
+            openLevelMap();
             await saveProgress();
             return;
         }
@@ -2041,6 +2079,10 @@ async function runLetterLink() {
                 `<span>${day}</span><small>${monShort}</small></button>`
             );
         }
+        // Always 6 weeks so month changes don't shift the nav arrows.
+        while (cells.length < 42) {
+            cells.push('<button type="button" class="daily-cal-day empty" tabindex="-1" aria-hidden="true"></button>');
+        }
         dailyCalGrid.innerHTML = cells.join('');
         syncCalendarNavButtons();
     }
@@ -2184,7 +2226,9 @@ async function runLetterLink() {
     }
 
     function overlaysBlockingInput() {
-        return mapOverlay.classList.contains('show')
+        return (window.LetterLinkUpdate && typeof window.LetterLinkUpdate.isOpen === 'function' && window.LetterLinkUpdate.isOpen())
+            || (window.LetterLinkBack && typeof window.LetterLinkBack.isOpen === 'function' && window.LetterLinkBack.isOpen())
+            || mapOverlay.classList.contains('show')
             || settingsOverlay.classList.contains('show')
             || (privacyOverlay && privacyOverlay.classList.contains('show'))
             || (meaningOverlay && meaningOverlay.classList.contains('show'))
@@ -2194,6 +2238,14 @@ async function runLetterLink() {
     }
 
     function closeTopOverlay() {
+        if (window.LetterLinkUpdate && typeof window.LetterLinkUpdate.isOpen === 'function' && window.LetterLinkUpdate.isOpen()) {
+            window.LetterLinkUpdate.hideUpdateOffer();
+            return true;
+        }
+        if (window.LetterLinkBack && typeof window.LetterLinkBack.isOpen === 'function' && window.LetterLinkBack.isOpen()) {
+            window.LetterLinkBack.hideExitConfirm();
+            return true;
+        }
         if (privacyOverlay && privacyOverlay.classList.contains('show')) {
             closePrivacyPolicy();
             return true;
@@ -2216,11 +2268,13 @@ async function runLetterLink() {
             return true;
         }
         if (mapOverlay.classList.contains('show')) {
-            mapOverlay.classList.remove('show');
+            closeLevelMap();
             return true;
         }
         return false;
     }
+
+    window.LetterLinkCloseTopOverlay = closeTopOverlay;
 
     function submitWord() {
         const word = currentWord();
@@ -2276,6 +2330,11 @@ async function runLetterLink() {
             if (dragging || selectedIndices.length) {
                 e.preventDefault();
                 cancelDrag();
+                return;
+            }
+            if (window.LetterLinkBack && typeof window.LetterLinkBack.showExitConfirm === 'function') {
+                e.preventDefault();
+                window.LetterLinkBack.showExitConfirm();
             }
             return;
         }

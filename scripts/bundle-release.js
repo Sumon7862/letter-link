@@ -45,7 +45,7 @@ env.Path = `${path.join(javaHome, 'bin')};${env.Path || env.PATH || ''}`;
 
 console.log(`Using JAVA_HOME=${javaHome}`);
 const gradle = path.join(androidDir, 'gradlew.bat');
-const result = spawnSync(gradle, ['bundleRelease'], {
+const result = spawnSync(`"${gradle}" bundleRelease`, {
     cwd: androidDir,
     env,
     stdio: 'inherit',
@@ -57,6 +57,12 @@ if (result.status !== 0) process.exit(result.status || 1);
 const aab = path.join(androidDir, 'app', 'build', 'outputs', 'bundle', 'release', 'app-release.aab');
 const outDir = path.join(root, 'play-store', 'release');
 fs.mkdirSync(outDir, { recursive: true });
-const dest = path.join(outDir, 'LetterLink-1.0.0.aab');
+const dest = path.join(outDir, 'LetterLink-1.0.2.aab');
+// Drop prior Play upload copies so only the latest AAB remains.
+for (const name of fs.readdirSync(outDir)) {
+    if (/\.aab$/i.test(name)) {
+        fs.unlinkSync(path.join(outDir, name));
+    }
+}
 fs.copyFileSync(aab, dest);
 console.log(`\nSigned AAB ready:\n  ${aab}\n  ${dest}`);

@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
-    <meta name="theme-color" content="#8fd9b8">
+    <meta name="theme-color" content="#2F7BFF">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -14,13 +14,15 @@
     <link rel="icon" href="assets/images/logo-mark.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="assets/icons/icon-512.jpg">
     <title>Letter Link</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;600;700&family=Noto+Sans+Bengali:wght@500;700&family=Poppins:wght@400;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="css/styles.css?v=41">
-    <link rel="stylesheet" href="css/opening.css?v=41">
-    <!-- Hide game before CSS/JS parse so splash never flashes the board underneath -->
+    <!-- Critical boot FIRST so splash paints before heavy CSS/fonts -->
     <style>
+        html, body {
+            margin: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background: #2F7BFF !important;
+        }
         #viewport.is-booting,
         #viewport[data-boot="1"] {
             opacity: 0 !important;
@@ -28,10 +30,73 @@
             pointer-events: none !important;
         }
         #opening-screen {
-            opacity: 1;
-            visibility: visible;
+            position: fixed !important;
+            inset: 0 !important;
+            z-index: 1000 !important;
+            display: flex !important;
+            flex-direction: column !important;
+            align-items: center !important;
+            justify-content: center !important;
+            padding: 24px !important;
+            box-sizing: border-box !important;
+            opacity: 1 !important;
+            visibility: visible !important;
+            background: #2F7BFF !important;
+            color: #10263f !important;
+            font-family: system-ui, sans-serif !important;
+        }
+        #opening-screen[hidden] {
+            display: none !important;
+        }
+        #opening-screen .opening-hero {
+            position: relative;
+            z-index: 2;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            text-align: center;
+            gap: 10px;
+        }
+        #opening-screen .opening-logo {
+            width: min(46vw, 200px);
+            height: min(46vw, 200px);
+            border-radius: 44px;
+            object-fit: cover;
+            display: block;
+        }
+        #opening-screen .opening-brand {
+            margin: 8px 0 0;
+            font-size: clamp(40px, 10vw, 58px);
+            font-weight: 700;
+            letter-spacing: -0.02em;
+            color: #10263f;
+        }
+        #opening-screen .opening-tagline,
+        #opening-screen .opening-meta {
+            color: #3d5a78;
+        }
+        #opening-screen .opening-cta {
+            margin-top: 12px;
+            min-width: min(78vw, 280px);
+            min-height: 58px;
+            border: 0;
+            border-radius: 999px;
+            background: #fff;
+            color: #1a4fd6;
+            font-size: 24px;
+            font-weight: 700;
         }
     </style>
+    <link rel="preload" as="image" href="assets/images/letter-link-logo.jpg">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;600;700&family=Noto+Sans+Bengali:wght@500;700&family=Poppins:wght@400;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+    <link rel="stylesheet" href="css/opening.css?v=62">
+    <link rel="stylesheet" href="css/styles.css?v=65" media="print" onload="this.media='all'">
+    <noscript>
+        <link rel="stylesheet" href="css/opening.css?v=62">
+        <link rel="stylesheet" href="css/styles.css?v=65">
+    </noscript>
 </head>
 <body>
 
@@ -86,11 +151,15 @@
 </svg>
 
 <section id="opening-screen" aria-label="Letter Link opening">
+    <div class="opening-wash" aria-hidden="true"></div>
     <div class="opening-glow" aria-hidden="true"></div>
     <div class="opening-sky" aria-hidden="true">
         <span class="opening-blob b1"></span>
         <span class="opening-blob b2"></span>
         <span class="opening-blob b3"></span>
+        <span class="opening-spark s1"></span>
+        <span class="opening-spark s2"></span>
+        <span class="opening-spark s3"></span>
     </div>
     <div class="opening-orbit" aria-hidden="true">
         <div class="orbit-ring soft"></div>
@@ -98,23 +167,99 @@
         <svg class="orbit-path" viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet">
             <path d="M50 14 C72 18, 86 38, 82 58 C78 78, 58 88, 42 82 C24 74, 18 52, 28 34 C34 24, 42 16, 50 14"/>
         </svg>
-        <span class="orbit-letter on-path">L</span>
-        <span class="orbit-letter">I</span>
-        <span class="orbit-letter on-path">N</span>
-        <span class="orbit-letter">K</span>
-        <span class="orbit-letter">W</span>
+        <span class="orbit-letter mint">L</span>
+        <span class="orbit-letter peach">I</span>
+        <span class="orbit-letter sky">N</span>
+        <span class="orbit-letter butter">K</span>
     </div>
 
     <div class="opening-hero">
-        <img class="opening-logo" src="assets/images/letter-link-logo.jpg" width="188" height="188" alt="Letter Link logo">
+        <div class="opening-logo-wrap">
+            <img class="opening-logo" src="assets/images/letter-link-logo.jpg" width="200" height="200" alt="Letter Link logo">
+        </div>
         <h1 class="opening-brand">Letter Link</h1>
-        <p class="opening-tagline">Swipe letters. Discover words. Learn as you play.</p>
+        <p class="opening-tagline">Swipe the wheel. Link every word.</p>
+        <ul class="opening-features" aria-label="How to play">
+            <li><span class="feat-dot mint"></span>Fill the crossword</li>
+            <li><span class="feat-dot gold"></span>Bonus words = coins</li>
+            <li><span class="feat-dot coral"></span>Daily challenge</li>
+            <li><span class="feat-dot sky"></span>EN + বাংলা meanings</li>
+        </ul>
         <button id="play-button" class="opening-cta" type="button">
             <span class="cta-label">Play</span>
         </button>
-        <p class="opening-meta">150 levels · English + বাংলা meanings</p>
+        <p class="opening-meta">150 levels · hints · streak rewards</p>
     </div>
 </section>
+
+<div id="exit-confirm-overlay" class="exit-confirm-overlay" hidden aria-hidden="true">
+    <div class="exit-confirm-card" role="dialog" aria-modal="true" aria-labelledby="exit-confirm-title">
+        <img class="exit-confirm-logo" src="assets/images/letter-link-logo.jpg" width="88" height="88" alt="Letter Link logo">
+        <h2 id="exit-confirm-title">Leave game?</h2>
+        <p class="exit-confirm-copy">Progress is saved. Exit Letter Link?</p>
+        <div class="exit-confirm-actions">
+            <button id="exit-cancel-button" type="button">Stay</button>
+            <button id="exit-confirm-button" type="button">Exit</button>
+        </div>
+    </div>
+</div>
+
+<div id="update-offer-overlay" class="exit-confirm-overlay update-offer-overlay" hidden aria-hidden="true">
+    <div class="exit-confirm-card" role="dialog" aria-modal="true" aria-labelledby="update-offer-title">
+        <img class="exit-confirm-logo" src="assets/images/letter-link-logo.jpg" width="88" height="88" alt="Letter Link logo">
+        <h2 id="update-offer-title">Update available</h2>
+        <p id="update-offer-copy" class="exit-confirm-copy">A new version is on Play Store. Update now for the latest fixes and levels.</p>
+        <div class="exit-confirm-actions">
+            <button id="update-later-button" type="button">Later</button>
+            <button id="update-now-button" type="button">Update</button>
+        </div>
+    </div>
+</div>
+
+<script>
+/* Dismiss native blue hold as soon as splash UI + logo are on screen */
+(function () {
+    var done = false;
+    function dismiss() {
+        if (done) return;
+        try {
+            if (window.LetterLinkSplash && typeof window.LetterLinkSplash.dismiss === 'function') {
+                window.LetterLinkSplash.dismiss();
+                done = true;
+                return true;
+            }
+        } catch (e) { /* web */ }
+        return false;
+    }
+    function arm() {
+        requestAnimationFrame(function () {
+            requestAnimationFrame(function () {
+                if (dismiss()) return;
+                var n = 0;
+                var t = setInterval(function () {
+                    if (dismiss() || ++n > 80) clearInterval(t);
+                }, 50);
+            });
+        });
+    }
+    var logo = document.querySelector('#opening-screen .opening-logo');
+    if (logo && !logo.complete) {
+        logo.addEventListener('load', arm, { once: true });
+        logo.addEventListener('error', arm, { once: true });
+        setTimeout(arm, 900);
+    } else {
+        arm();
+    }
+    setTimeout(function () {
+        try { if (window.LetterLinkSplash) window.LetterLinkSplash.dismiss(); } catch (e) {}
+        done = true;
+    }, 3000);
+    setTimeout(function () {
+        var gameCss = document.querySelector('link[href*="styles.css"]');
+        if (gameCss && gameCss.media === 'print') gameCss.media = 'all';
+    }, 1500);
+})();
+</script>
 
 <div id="viewport" class="is-booting" data-boot="1">
 <div id="game-world">
@@ -123,6 +268,11 @@
         <svg class="ui-ico coin-ico" aria-hidden="true"><use href="#ico-coin"></use></svg>
         <span id="coin-count">100</span>
     </div>
+
+    <button id="level-display" type="button" aria-label="Open level map" title="Level 1">
+        <span class="level-hud-kicker">LEVEL</span>
+        <span id="level-hud-value">1</span>
+    </button>
 
     <button id="daily-challenge-button" class="daily-card" type="button" aria-label="Open daily calendar">
         <svg class="ui-ico" aria-hidden="true"><use href="#ico-bonus"></use></svg>
@@ -257,15 +407,18 @@
     <div id="word-preview"></div>
     <div id="feedback-toast" aria-live="polite"></div>
 
-    <div id="level-map-overlay" aria-label="Level map">
-        <div class="map-card">
-            <div class="map-header">
-                <h2>World Map</h2>
-                <button id="close-map-button" type="button" aria-label="Close map">
+    <div id="level-map-overlay" class="words-panel-overlay" aria-label="Level map" aria-hidden="true">
+        <div class="map-card words-panel" role="dialog" aria-labelledby="level-map-title">
+            <div class="map-header words-panel-head">
+                <div>
+                    <h2 id="level-map-title">World Map</h2>
+                    <p class="words-panel-sub">Pick a level · replay cleared ones</p>
+                </div>
+                <button id="close-map-button" class="settings-close" type="button" aria-label="Close map">
                     <svg class="ui-ico" aria-hidden="true"><use href="#ico-close"></use></svg>
                 </button>
             </div>
-            <div id="world-list"></div>
+            <div id="world-list" class="words-panel-list"></div>
         </div>
     </div>
     <div class="completion-overlay" id="completion-overlay">
@@ -293,24 +446,20 @@
                 </button>
             </div>
 
-            <div class="settings-block">
+            <div class="settings-block settings-audio">
+                <p class="settings-block-label">Sound</p>
                 <label class="volume-setting">
-                    <span>Master volume <b id="master-volume-value">80%</b></span>
-                    <input id="master-volume-slider" type="range" min="0" max="100" step="1" aria-label="Master volume">
+                    <span>Master volume <b id="master-volume-value">50%</b></span>
+                    <input id="master-volume-slider" type="range" min="0" max="100" step="1" value="50" aria-label="Master volume">
                 </label>
                 <label class="volume-setting">
-                    <span>Sound effects <b id="sfx-volume-value">80%</b></span>
-                    <input id="sfx-volume-slider" type="range" min="0" max="100" step="1" aria-label="Sound effects volume">
+                    <span>Sound effects <b id="sfx-volume-value">50%</b></span>
+                    <input id="sfx-volume-slider" type="range" min="0" max="100" step="1" value="50" aria-label="Sound effects volume">
                 </label>
                 <label class="volume-setting haptics-setting">
                     <span>Vibration feedback</span>
                     <input id="haptics-toggle" type="checkbox" checked aria-label="Vibration feedback">
                 </label>
-            </div>
-
-            <div class="settings-block">
-                <p class="settings-block-label">About</p>
-                <button id="privacy-policy-button" type="button">Privacy Policy</button>
             </div>
 
             <div class="settings-block settings-danger">
@@ -321,6 +470,11 @@
                     <button id="confirm-reset-button" type="button">Yes, reset progress</button>
                     <button id="cancel-reset-button" type="button">Keep my progress</button>
                 </div>
+            </div>
+
+            <div class="settings-block settings-about">
+                <p class="settings-block-label">About</p>
+                <button id="privacy-policy-button" type="button">Privacy Policy</button>
             </div>
         </div>
     </div>
@@ -340,14 +494,17 @@
 </div>
 </div>
 
-<script src="js/config.js?v=41"></script>
-<script src="js/assets.js?v=41"></script>
-<script src="js/lib.js?v=41"></script>
-<script src="js/levels.js?v=41"></script>
-<script src="js/dictionary.js?v=41"></script>
-<script src="js/game.js?v=41"></script>
-<script src="js/scale.js?v=41"></script>
-<script src="js/opening.js?v=41"></script>
-<script src="js/main.js?v=41"></script>
+<script src="js/config.js?v=49"></script>
+    <script src="js/assets.js?v=44"></script>
+    <script src="js/lib.js?v=44"></script>
+    <script src="js/bonus-lexicon.js?v=44"></script>
+    <script src="js/levels.js?v=52"></script>
+    <script src="js/dictionary.js?v=44"></script>
+    <script src="js/game.js?v=56"></script>
+    <script src="js/scale.js?v=46"></script>
+    <script src="js/exit.js?v=2"></script>
+    <script src="js/update.js?v=1"></script>
+    <script src="js/opening.js?v=62"></script>
+    <script src="js/main.js?v=48"></script>
 </body>
 </html>

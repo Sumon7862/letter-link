@@ -1,5 +1,5 @@
 {
-  "appId": "com.letterlink.game",
+  "appId": "com.letterlink.wordpuzzle",
   "appName": "Letter Link",
   "webDir": "www",
   "server": {
@@ -7,6 +7,13 @@
   },
   "android": {
     "allowMixedContent": false,
-    "backgroundColor": "#8fd9b8"
+    "backgroundColor": "#2F7BFF"
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchAutoHide": false,
+      "backgroundColor": "#2F7BFF",
+      "showSpinner": false
+    }
   }
 }
