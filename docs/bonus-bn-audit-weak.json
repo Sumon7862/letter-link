@@ -1,0 +1,86 @@
+[
+  {
+    "word": "AHOLD",
+    "bangla": "দখল; নিয়ন্ত্রণ (Get ahold of = নাগাল পাওয়া)",
+    "reason": "translit",
+    "src": "override"
+  },
+  {
+    "word": "BASIL",
+    "bangla": "একটি উদ্ভিদ (Ocimum basilicum)",
+    "reason": "translit",
+    "src": "pack-raw"
+  },
+  {
+    "word": "BEIN",
+    "bangla": "স্কটিশ কথ্য ভাষায় থাকা (Being-এর আঞ্চলিক রূপ)",
+    "reason": "translit",
+    "src": "override"
+  },
+  {
+    "word": "BOB",
+    "bangla": "একটি bobbing গতি",
+    "reason": "translit",
+    "src": "pack-raw"
+  },
+  {
+    "word": "DIFF",
+    "bangla": "পার্থক্য (Difference-এর সংক্ষিপ্ত রূপ, Informal)",
+    "reason": "translit",
+    "src": "override"
+  },
+  {
+    "word": "DOS",
+    "bangla": "DOS অপারেটিং সিস্টেম",
+    "reason": "translit",
+    "src": "override"
+  },
+  {
+    "word": "KUNG",
+    "bangla": "কুং; সাধারণত KUNG FU শব্দবন্ধে ব্যবহৃত",
+    "reason": "translit",
+    "src": "override"
+  },
+  {
+    "word": "MAX",
+    "bangla": "সর্বোচ্চ সীমা; Maximum-এর সংক্ষিপ্ত রূপ",
+    "reason": "translit",
+    "src": "override"
+  },
+  {
+    "word": "PREVIOUS",
+    "bangla": "পূর্ববর্তী (বিকল্প বানান নয়; সঠিক বানান PREVIOUS)",
+    "reason": "translit",
+    "src": "override"
+  },
+  {
+    "word": "PROC",
+    "bangla": "কম্পিউটিংয়ে process-এর সংক্ষিপ্ত রূপ; প্রক্রিয়া",
+    "reason": "translit",
+    "src": "override"
+  },
+  {
+    "word": "PYTHON",
+    "bangla": "অজগর সাপ; Python প্রোগ্রামিং ভাষা",
+    "reason": "translit",
+    "src": "override"
+  },
+  {
+    "word": "RAM",
+    "bangla": "ভেড়ার পুরুষ; ধাক্কা দেওয়া; কম্পিউটারের RAM",
+    "reason": "translit",
+    "src": "override"
+  },
+  {
+    "word": "THATS",
+    "bangla": "THAT'S-এর কথ্য বা অনানুষ্ঠানিক বানান",
+    "reason": "translit",
+    "src": "override"
+  },
+  {
+    "word": "WONT",
+    "bangla": "অভ্যাস / স্বভাব (noun; won't নয়)",
+    "reason": "translit",
+    "src": "override"
+  }
+]

@@ -397,21 +397,63 @@
         .forEach(p => p.words.split(/\s+/).forEach(w => BONUS_DICTIONARY.add(w.toUpperCase())));
     LEVELS.forEach(level => level.words.forEach(word => BONUS_DICTIONARY.add(word)));
     CURATED_WORD_BANK.forEach(word => BONUS_DICTIONARY.add(word));
-    // Extra meaningful 2–8 letter lexicon (loaded via bonus-lexicon.js when available).
+    // School-textbook 2-letter words only (clear EN + বাংলা meaning).
+    const TEXTBOOK_TWO = new Set(
+        'AM AN AS AT BE BY DO GO HE IF IN IS IT ME MY NO OF ON OR OX SO TO UP US WE'.split(/\s+/)
+    );
+
+    // Drop obscure scraps / crossword junk / acronyms without clear textbook EN+BN meaning.
+    const BONUS_REJECT = new Set(`
+        AAA AAH AIN ANI ANE AOL ARF ATM ATT AUG AUK AVG BBC BBS BMW BRR DNA DVD FAQ FBI FTP GPS
+        HTML HTTP IBM ISBN JPEG JSON LCD LED LLC LTD NASA NATO NBA NFL NHL PDF PHP PSA SQL USB WWW XML
+        AD AE AG AH AI AL AR AW AX AY BA BI BO DE ED EF EH EL EM EN ER ES ET EX FA FE HA HI HM HO ID
+        JO KA KI LA LI LO MA MI MM MO MU NA NE NU OD OE OI OM OP OS OW OY PA PE PI PO QI RE SH SI TA
+        TI UH UM UN UT WO XI XU YA YE YO ZA
+        AHA EBB EGO ELF EWE FIG FIR FOE GEL GIG HEM HOB HUE ICK ION IRE JAB JIG JUT KIN NIP NOB NIL
+        ORB ODE PAR PEG PRO PUG PUN RUE SAG SOP SPA THY TOR VAT VIE VOW WAD WOK ZAP ZEN ZIT DER DUB
+        DAB COD COG CUB CUE CUR DEW BOG BRA
+        LAN LAT LEN
+        CINGULAR
+    `.trim().toUpperCase().split(/\s+/));
+
+    // Bonus words still missing curated offline Bangla (see js/bonus-bn-reject.js).
+    const glossReject = (typeof window !== 'undefined' && Array.isArray(window.LetterLinkBonusBnReject))
+        ? window.LetterLinkBonusBnReject
+        : [];
+    glossReject.forEach(w => BONUS_REJECT.add(String(w || '').toUpperCase()));
+
+    function isTextbookWord(word) {
+        const w = String(word || '').toUpperCase();
+        if (!/^[A-Z]{2,8}$/.test(w)) return false;
+        if (BONUS_REJECT.has(w)) return false;
+        if (w.length === 2) return TEXTBOOK_TWO.has(w);
+        if (!/[AEIOUY]/.test(w)) return false;
+        return true;
+    }
+
+    // Extra meaningful lexicon (loaded via bonus-lexicon.js when available).
     const extraLexicon = (typeof window !== 'undefined' && Array.isArray(window.LetterLinkBonusLexicon))
         ? window.LetterLinkBonusLexicon
         : [];
     extraLexicon.forEach(word => {
         const w = String(word || '').toUpperCase();
-        if (/^[A-Z]{2,8}$/.test(w)) BONUS_DICTIONARY.add(w);
+        if (isTextbookWord(w)) BONUS_DICTIONARY.add(w);
     });
 
-    // Drop obscure scraps / acronyms that lack clear everyday EN+BN meaning.
-    const BONUS_REJECT = new Set(`
-        AAA AAH AIN ANI ANE AOL ARF ATM ATT AUG AUK AVG BBC BBS BMW BRR DNA DVD FAQ FBI FTP GPS
-        HTML HTTP IBM ISBN JPEG JSON LCD LED LLC LTD NASA NATO NBA NFL NHL PDF PHP PSA SQL USB WWW XML
-    `.trim().toUpperCase().split(/\s+/));
     BONUS_REJECT.forEach(w => BONUS_DICTIONARY.delete(w));
+    for (const w of [...BONUS_DICTIONARY]) {
+        if (!isTextbookWord(w)) BONUS_DICTIONARY.delete(w);
+    }
+
+    // Keep only familiar textbook words as main answers too.
+    LEVELS.forEach(level => {
+        const kept = level.words.filter(isTextbookWord);
+        if (kept.length >= 2) {
+            level.words = kept;
+        } else {
+            level.words = level.words.filter(w => String(w).length >= 3 || TEXTBOOK_TWO.has(String(w).toUpperCase()));
+        }
+    });
 
     function dateKeyFromDate(date) {
         const d = date instanceof Date ? date : new Date();
@@ -463,9 +505,9 @@
     function getDailyChallenge(date) {
         const key = dateKeyFromDate(date);
         const rand = mulberry32(seedFromDateKey(key));
-        const bank = [...CURATED_WORD_BANK].filter(w => w.length >= 3 && /^[A-Z]+$/.test(w));
+        const bank = [...CURATED_WORD_BANK].filter(w => isTextbookWord(w) && w.length >= 3);
         const bases = [...new Set(BASE_CANDIDATES.concat(bank))]
-            .filter(w => w.length >= 7 && w.length <= 8);
+            .filter(w => isTextbookWord(w) && w.length >= 7 && w.length <= 8);
 
         const scored = bases.map(base => {
             const letters = base.split('');

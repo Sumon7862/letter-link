@@ -71,9 +71,11 @@
             letter-spacing: -0.02em;
             color: #10263f;
         }
-        #opening-screen .opening-tagline,
+        #opening-screen .opening-tagline {
+            color: #ffffff !important;
+        }
         #opening-screen .opening-meta {
-            color: #3d5a78;
+            color: #ffffff !important;
         }
         #opening-screen .opening-cta {
             margin-top: 12px;
@@ -91,11 +93,11 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;600;700&family=Noto+Sans+Bengali:wght@500;700&family=Poppins:wght@400;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
-    <link rel="stylesheet" href="css/opening.css?v=62">
-    <link rel="stylesheet" href="css/styles.css?v=65" media="print" onload="this.media='all'">
+    <link rel="stylesheet" href="css/opening.css?v=67">
+    <link rel="stylesheet" href="css/styles.css?v=79" media="print" onload="this.media='all'">
     <noscript>
-        <link rel="stylesheet" href="css/opening.css?v=62">
-        <link rel="stylesheet" href="css/styles.css?v=65">
+        <link rel="stylesheet" href="css/opening.css?v=67">
+        <link rel="stylesheet" href="css/styles.css?v=79">
     </noscript>
 </head>
 <body>
@@ -142,6 +144,11 @@
         <path d="M4.5 9.5v5h3.2L12 18.2V5.8L7.7 9.5H4.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
         <path d="M15.2 9.2a3.2 3.2 0 0 1 0 5.6M17.6 7a5.6 5.6 0 0 1 0 10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
     </symbol>
+    <symbol id="ico-info" viewBox="0 0 24 24" fill="none">
+        <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.7"/>
+        <path d="M12 10.5v6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        <circle cx="12" cy="7.5" r="1.15" fill="currentColor"/>
+    </symbol>
     <symbol id="ico-chevron-left" viewBox="0 0 24 24" fill="none">
         <path d="M14.5 6.5 9 12l5.5 5.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
     </symbol>
@@ -174,21 +181,25 @@
     </div>
 
     <div class="opening-hero">
-        <div class="opening-logo-wrap">
-            <img class="opening-logo" src="assets/images/letter-link-logo.jpg" width="200" height="200" alt="Letter Link logo">
+        <div class="opening-brand-block">
+            <div class="opening-logo-wrap">
+                <img class="opening-logo" src="assets/images/letter-link-logo.jpg" width="200" height="200" alt="Letter Link logo">
+            </div>
+            <h1 class="opening-brand">Letter Link</h1>
+            <p class="opening-tagline">Swipe the wheel. Link every word.</p>
         </div>
-        <h1 class="opening-brand">Letter Link</h1>
-        <p class="opening-tagline">Swipe the wheel. Link every word.</p>
-        <ul class="opening-features" aria-label="How to play">
-            <li><span class="feat-dot mint"></span>Fill the crossword</li>
-            <li><span class="feat-dot gold"></span>Bonus words = coins</li>
-            <li><span class="feat-dot coral"></span>Daily challenge</li>
-            <li><span class="feat-dot sky"></span>EN + বাংলা meanings</li>
-        </ul>
-        <button id="play-button" class="opening-cta" type="button">
-            <span class="cta-label">Play</span>
-        </button>
-        <p class="opening-meta">150 levels · hints · streak rewards</p>
+        <div class="opening-bottom">
+            <ul class="opening-features" aria-label="How to play">
+                <li><span class="feat-dot mint"></span>Fill the crossword</li>
+                <li><span class="feat-dot gold"></span>Bonus words = coins</li>
+                <li><span class="feat-dot coral"></span>Daily challenge</li>
+                <li><span class="feat-dot sky"></span>EN + বাংলা meanings</li>
+            </ul>
+            <button id="play-button" class="opening-cta" type="button">
+                <span class="cta-label">Play</span>
+            </button>
+            <p class="opening-meta">150 levels · hints · streak rewards</p>
+        </div>
     </div>
 </section>
 
@@ -263,7 +274,7 @@
 
 <div id="viewport" class="is-booting" data-boot="1">
 <div id="game-world">
-    <canvas id="game-canvas" width="720" height="1560" tabindex="0" role="application" aria-label="Letter wheel. Swipe or type letters to spell a word. Enter submits, Backspace undoes, Escape clears."></canvas>
+    <canvas id="game-canvas" width="720" height="1560" tabindex="0" role="application" aria-label="Letter wheel. Swipe letters to spell a word. Enter submits, Backspace undoes, Escape clears."></canvas>
     <div id="coin-display" aria-live="polite">
         <svg class="ui-ico coin-ico" aria-hidden="true"><use href="#ico-coin"></use></svg>
         <span id="coin-count">100</span>
@@ -422,16 +433,28 @@
         </div>
     </div>
     <div class="completion-overlay" id="completion-overlay">
-        <div class="completion-card">
-            <h2 id="completion-heading">Amazing!</h2>
-            <p>Level Complete!</p>
-            <p class="completion-detail" id="completion-coins"></p>
-            <div id="completion-bonus-words" class="completion-bonus">Bonus words will appear here.</div>
+        <div class="celebration-layer" id="celebration-layer" aria-hidden="true"></div>
+        <div class="completion-card" role="dialog" aria-labelledby="completion-heading">
+            <div class="completion-head">
+                <h2 id="completion-heading">Amazing!</h2>
+                <p class="completion-sub">Level Complete!</p>
+                <p class="completion-detail" id="completion-coins"></p>
+            </div>
+            <div class="completion-lists">
+                <section class="completion-section" aria-labelledby="completion-main-title">
+                    <h3 id="completion-main-title">Main words</h3>
+                    <div id="completion-main-list" class="completion-word-list"></div>
+                </section>
+                <section class="completion-section" aria-labelledby="completion-bonus-title">
+                    <h3 id="completion-bonus-title">Bonus words</h3>
+                    <div id="completion-bonus-list" class="completion-word-list"></div>
+                </section>
+            </div>
             <button id="next-level-button" type="button">Next Level</button>
         </div>
     </div>
     <div id="tutorial-overlay" aria-hidden="true">
-        <div id="tutorial-copy">Swipe or type letters to make a word!</div>
+        <div id="tutorial-copy">Swipe letters to make a word!</div>
         <div id="tutorial-hand" aria-hidden="true">👆</div>
     </div>
     <div id="settings-overlay" class="settings-overlay" aria-label="Settings">
@@ -494,13 +517,15 @@
 </div>
 </div>
 
-<script src="js/config.js?v=49"></script>
+<script src="js/config.js?v=51"></script>
     <script src="js/assets.js?v=44"></script>
     <script src="js/lib.js?v=44"></script>
-    <script src="js/bonus-lexicon.js?v=44"></script>
-    <script src="js/levels.js?v=52"></script>
-    <script src="js/dictionary.js?v=44"></script>
-    <script src="js/game.js?v=56"></script>
+    <script src="js/bonus-lexicon.js?v=47"></script>
+    <script src="js/bonus-bn-reject.js?v=1"></script>
+    <script src="js/levels.js?v=56"></script>
+    <script src="js/bangla-gloss.js?v=48"></script>
+    <script src="js/dictionary.js?v=96"></script>
+    <script src="js/game.js?v=70"></script>
     <script src="js/scale.js?v=46"></script>
     <script src="js/exit.js?v=2"></script>
     <script src="js/update.js?v=1"></script>

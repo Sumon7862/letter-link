@@ -75,6 +75,7 @@ async function runLetterLink() {
     const useCanvasShadows = !heatSave;
     const preview = document.getElementById('word-preview');
     const completionOverlay = document.getElementById('completion-overlay');
+    const celebrationLayer = document.getElementById('celebration-layer');
     const coinCountEl = document.getElementById('coin-count');
     const feedbackToast = document.getElementById('feedback-toast');
     const shuffleButton = document.getElementById('shuffle-button');
@@ -106,7 +107,8 @@ async function runLetterLink() {
     const confirmResetButton = document.getElementById('confirm-reset-button');
     const cancelResetButton = document.getElementById('cancel-reset-button');
     const tutorialOverlay = document.getElementById('tutorial-overlay');
-    const completionBonusWords = document.getElementById('completion-bonus-words');
+    const completionMainList = document.getElementById('completion-main-list');
+    const completionBonusList = document.getElementById('completion-bonus-list');
     const mainCountEl = document.getElementById('main-count');
     const bonusCountEl = document.getElementById('bonus-count');
     const mainWordsCard = document.getElementById('main-words-card');
@@ -490,16 +492,15 @@ async function runLetterLink() {
         const key = currentRunKey();
         const saved = runProgress.get(key);
         if (!saved) return;
-        // Completed runs stay available for review; intentional replay (fresh) starts empty.
-        // Soft-lock fix: callers must invoke resumeCompletionIfNeeded() after restore when
-        // every row is filled but complete was not yet persisted.
-        if (saved.complete) return;
+        // Always restore board state. Completed runs must stay locked so players
+        // cannot re-farm word/clear rewards after a kill/resume.
         applyFoundWordsQuiet(saved.found);
         (saved.bonus || []).forEach(word => {
             bonusWords.add(word);
             rememberLearned(learnedBonus, word, learningMetaKey());
         });
         coinsEarnedThisLevel = Math.max(0, Number(saved.coinsEarned) || 0);
+        if (saved.complete) levelComplete = true;
         renderWordsCard();
     }
 
@@ -658,7 +659,7 @@ async function runLetterLink() {
         resetLevelState();
         applyLevelDefinition(1);
         showTutorialForLevel();
-        completionOverlay.classList.remove('show');
+        hideCompletionOverlay();
         closeLevelMap();
         if (typeof closeDailyCalendar === 'function') closeDailyCalendar();
         renderLevelMap();
@@ -1247,6 +1248,108 @@ async function runLetterLink() {
         if (!ok) showToast('Pronunciation unavailable');
     }
 
+    async function fillCompletionWordList(container, words, kind) {
+        if (!container) return;
+        container.innerHTML = '';
+        const list = (words || []).map(w => String(w || '').toUpperCase()).filter(Boolean);
+        if (!list.length) {
+            container.innerHTML = '<p class="completion-empty">None this level</p>';
+            return;
+        }
+
+        const rows = list.map(word => {
+            const row = document.createElement('div');
+            row.className = 'completion-word-row';
+            row.dataset.word = word;
+            row.innerHTML =
+                `<button type="button" class="cw-speak" aria-label="Speak ${escapeHtml(word)}">` +
+                `<svg class="ui-ico" aria-hidden="true"><use href="#ico-speak"></use></svg>` +
+                `</button>` +
+                `<span class="cw-en">${escapeHtml(word)}</span>` +
+                `<span class="cw-bn is-loading">বাংলা…</span>` +
+                `<button type="button" class="cw-details" aria-label="Details for ${escapeHtml(word)}">` +
+                `<svg class="ui-ico" aria-hidden="true"><use href="#ico-info"></use></svg>` +
+                `</button>`;
+            const speakBtn = row.querySelector('.cw-speak');
+            const detailsBtn = row.querySelector('.cw-details');
+            speakBtn.addEventListener('click', async (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                speakBtn.classList.add('is-playing');
+                try {
+                    await speakWord(word, row.dataset.audio || '');
+                } finally {
+                    window.setTimeout(() => speakBtn.classList.remove('is-playing'), 450);
+                }
+            });
+            detailsBtn.addEventListener('click', (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                openMeaning(word, kind || 'main');
+            });
+            container.appendChild(row);
+            return row;
+        });
+
+        if (!window.LetterLinkDictionary || typeof window.LetterLinkDictionary.lookup !== 'function') {
+            rows.forEach(row => {
+                const bn = row.querySelector('.cw-bn');
+                if (bn) {
+                    bn.classList.remove('is-loading');
+                    bn.textContent = '—';
+                }
+            });
+            return;
+        }
+
+        // Instant offline gloss first, then fill any gaps quickly (no Google dict round-trip).
+        const pending = [];
+        rows.forEach(row => {
+            const word = row.dataset.word;
+            const bn = row.querySelector('.cw-bn');
+            const syncBn = typeof window.LetterLinkDictionary.glossSync === 'function'
+                ? window.LetterLinkDictionary.glossSync(word)
+                : '';
+            if (syncBn && bn) {
+                bn.classList.remove('is-loading');
+                bn.textContent = syncBn;
+                return;
+            }
+            pending.push(row);
+        });
+
+        await Promise.all(pending.map(async row => {
+            const word = row.dataset.word;
+            const bn = row.querySelector('.cw-bn');
+            try {
+                const result = await window.LetterLinkDictionary.lookup(word, { quick: true });
+                if (result && result.audio) row.dataset.audio = result.audio;
+                if (bn) {
+                    bn.classList.remove('is-loading');
+                    bn.textContent = (result && result.bangla) ? result.bangla : 'অর্থ পাওয়া যায়নি';
+                }
+            } catch (_) {
+                if (bn) {
+                    bn.classList.remove('is-loading');
+                    bn.textContent = 'অর্থ পাওয়া যায়নি';
+                }
+            }
+        }));
+    }
+
+    async function populateCompletionWordLists(mainWords, bonusList) {
+        const card = completionOverlay ? completionOverlay.querySelector('.completion-card') : null;
+        const total = (mainWords ? mainWords.length : 0) + (bonusList ? bonusList.length : 0);
+        if (card) {
+            const size = total <= 6 ? 'sm' : total <= 14 ? 'md' : 'lg';
+            card.dataset.size = size;
+        }
+        await Promise.all([
+            fillCompletionWordList(completionMainList, mainWords, 'main'),
+            fillCompletionWordList(completionBonusList, bonusList, 'bonus')
+        ]);
+    }
+
     function renderWordsCard() {
         if (mainCountEl) mainCountEl.textContent = String(learnedMain.size);
         if (bonusCountEl) bonusCountEl.textContent = String(learnedBonus.size);
@@ -1422,6 +1525,22 @@ async function runLetterLink() {
 
     let meaningAudioUrl = '';
 
+    function renderMeaningBody(bangla, meanings, error) {
+        const banglaBlock = bangla
+            ? `<div class="meaning-bangla"><span class="lang-tag">বাংলা অর্থ</span><p class="bn-word">${escapeHtml(bangla)}</p></div>`
+            : `<div class="meaning-bangla soft"><span class="lang-tag">বাংলা অর্থ</span><p class="bn-word muted">এখন পাওয়া যায়নি</p></div>`;
+        if (error && (!meanings || !meanings.length)) {
+            return `${banglaBlock}<p class="bonus-empty">${escapeHtml(error)}</p>`;
+        }
+        return banglaBlock + ((meanings || []).map(item => `
+            <article class="meaning-entry">
+                <p class="part">${escapeHtml(item.part)}</p>
+                <p class="def">${escapeHtml(item.definition)}</p>
+                ${item.example ? `<p class="ex">“${escapeHtml(item.example)}”</p>` : ''}
+            </article>
+        `).join('') || '<p class="bonus-empty">No definition found for this word.</p>');
+    }
+
     async function openMeaning(word, kind) {
         if (!meaningOverlay || !window.LetterLinkDictionary) return;
         const label = kind === 'main' ? 'Main word' : 'Bonus word';
@@ -1429,31 +1548,22 @@ async function runLetterLink() {
         meaningKindEl.textContent = label;
         meaningPhoneticEl.textContent = '';
         meaningAudioUrl = '';
-        meaningBodyEl.innerHTML = '<p class="bonus-empty">Loading…</p>';
+        const instantBn = typeof window.LetterLinkDictionary.glossSync === 'function'
+            ? window.LetterLinkDictionary.glossSync(word)
+            : '';
+        meaningBodyEl.innerHTML = renderMeaningBody(instantBn, [], instantBn ? '' : 'Loading…');
         meaningOverlay.classList.add('show');
         meaningOverlay.setAttribute('aria-hidden', 'false');
 
-        const result = await window.LetterLinkDictionary.lookup(word);
+        const result = await window.LetterLinkDictionary.lookup(word, { details: true });
         if (meaningWordEl.textContent !== word) return;
         meaningPhoneticEl.textContent = result.phonetic || '';
         meaningAudioUrl = result.audio || '';
-        if (result.error && (!result.meanings || !result.meanings.length)) {
-            const banglaOnly = result.bangla
-                ? `<div class="meaning-bangla"><span class="lang-tag">বাংলা অর্থ</span><p class="bn-word">${escapeHtml(result.bangla)}</p></div>`
-                : '';
-            meaningBodyEl.innerHTML = `${banglaOnly}<p class="bonus-empty">${escapeHtml(result.error)}</p>`;
-            return;
-        }
-        const banglaBlock = result.bangla
-            ? `<div class="meaning-bangla"><span class="lang-tag">বাংলা অর্থ</span><p class="bn-word">${escapeHtml(result.bangla)}</p></div>`
-            : `<div class="meaning-bangla soft"><span class="lang-tag">বাংলা অর্থ</span><p class="bn-word muted">এখন পাওয়া যায়নি — পরে আবার খুলুন</p></div>`;
-        meaningBodyEl.innerHTML = banglaBlock + (result.meanings.map(item => `
-            <article class="meaning-entry">
-                <p class="part">${escapeHtml(item.part)}</p>
-                <p class="def">${escapeHtml(item.definition)}</p>
-                ${item.example ? `<p class="ex">“${escapeHtml(item.example)}”</p>` : ''}
-            </article>
-        `).join('') || '<p class="bonus-empty">No definition found for this word.</p>');
+        meaningBodyEl.innerHTML = renderMeaningBody(
+            result.bangla || instantBn,
+            result.meanings || [],
+            result.error || ''
+        );
     }
 
     function closeMeaning() {
@@ -1563,58 +1673,146 @@ async function runLetterLink() {
         startLoop();
     }
 
+    const CELEBRATION_COLORS = ['#FF6F61', '#FFD54F', '#66BB6A', '#42A5F5', '#AB47BC', '#FFFFFF', '#FF8A65'];
+    let celebrationTimer = 0;
+
+    function spawnCelebrationPieces(count) {
+        if (!celebrationLayer) return;
+        const n = Math.max(8, count | 0);
+        const frag = document.createDocumentFragment();
+        for (let i = 0; i < n; i++) {
+            const piece = document.createElement('span');
+            piece.className = 'celebration-piece';
+            const left = Math.random() * 100;
+            const size = 7 + Math.random() * 10;
+            const duration = 2.2 + Math.random() * 2.4;
+            const delay = Math.random() * 0.35;
+            const drift = `${(Math.random() - 0.5) * 140}px`;
+            const spin = `${(Math.random() > 0.5 ? 1 : -1) * (220 + Math.random() * 420)}deg`;
+            piece.style.left = `${left}%`;
+            piece.style.width = `${size}px`;
+            piece.style.height = `${size * (0.9 + Math.random() * 0.7)}px`;
+            piece.style.background = CELEBRATION_COLORS[i % CELEBRATION_COLORS.length];
+            piece.style.setProperty('--drift', drift);
+            piece.style.setProperty('--spin', spin);
+            piece.style.animationDuration = `${duration}s`;
+            piece.style.animationDelay = `${delay}s`;
+            piece.addEventListener('animationend', () => piece.remove(), { once: true });
+            frag.appendChild(piece);
+        }
+        celebrationLayer.appendChild(frag);
+    }
+
+    function stopCelebrationBatch() {
+        if (celebrationTimer) {
+            clearInterval(celebrationTimer);
+            celebrationTimer = 0;
+        }
+        if (celebrationLayer) celebrationLayer.innerHTML = '';
+    }
+
+    function startCelebrationBatch() {
+        stopCelebrationBatch();
+        const burst = heatSave ? 28 : (lowPowerDevice ? 46 : 70);
+        const tick = heatSave ? 18 : (lowPowerDevice ? 28 : 36);
+        spawnCelebrationPieces(burst);
+        spawnConfetti();
+        spawnSparkles(STAGE_W * 0.5, STAGE_H * 0.38);
+        playAssetSound('complete_sfx', () => playPop(880));
+        haptic([18, 40, 22, 40, 36]);
+        celebrationTimer = window.setInterval(() => {
+            if (!completionOverlay || !completionOverlay.classList.contains('show')) {
+                stopCelebrationBatch();
+                return;
+            }
+            spawnCelebrationPieces(tick);
+        }, 700);
+    }
+
+    function hideCompletionOverlay() {
+        stopCelebrationBatch();
+        if (completionOverlay) completionOverlay.classList.remove('show');
+    }
+
+    function buildCompletionCopy() {
+        if (playMode === 'daily' && dailyChallenge) {
+            const already = dailyCompletedKeys.has(dailyChallenge.dateKey);
+            return {
+                heading: already ? 'Daily done!' : 'Daily cleared!',
+                coinsText: already
+                    ? `Replay complete · ${coinsEarnedThisLevel} coins`
+                    : `Brutal win · ${coinsEarnedThisLevel} coins · ${ANSWERS.length} words`,
+                nextText: 'Back to Campaign'
+            };
+        }
+        return {
+            heading: Math.random() < .5 ? 'Great!' : 'Amazing!',
+            coinsText: `You earned ${coinsEarnedThisLevel} coins this level!`,
+            nextText: currentLevel >= 150 ? 'World Map' : 'Next Level'
+        };
+    }
+
+    function grantLevelClearRewards() {
+        if (playMode === 'daily' && dailyChallenge) {
+            const already = dailyCompletedKeys.has(dailyChallenge.dateKey);
+            const reward = already ? levelCompletionReward : dailyReward;
+            coins += reward;
+            coinsEarnedThisLevel += reward;
+            dailyCompletedKeys.add(dailyChallenge.dateKey);
+            rememberClearedRun(dailyChallenge.dateKey, ANSWERS, [...bonusWords]);
+            return {
+                heading: already ? 'Daily done!' : 'Daily cleared!',
+                coinsText: already
+                    ? `Replay complete · ${coinsEarnedThisLevel} coins`
+                    : `Brutal win · ${coinsEarnedThisLevel} coins · ${ANSWERS.length} words`,
+                nextText: 'Back to Campaign'
+            };
+        }
+        coins += levelCompletionReward;
+        coinsEarnedThisLevel += levelCompletionReward;
+        if (currentLevel < 150) highestUnlockedLevel = Math.max(highestUnlockedLevel, currentLevel + 1);
+        rememberClearedRun(currentLevel, ANSWERS, [...bonusWords]);
+        return buildCompletionCopy();
+    }
+
+    function showCompletionModal(copy) {
+        if (!copy) copy = buildCompletionCopy();
+        completionHeading.textContent = copy.heading;
+        completionCoins.textContent = copy.coinsText;
+        nextLevelButton.textContent = copy.nextText;
+        if (playMode === 'daily') syncDailyCard();
+        updateCoins();
+        renderLevelMap();
+        const mainForModal = ANSWERS.slice().sort((a, b) => a.localeCompare(b));
+        const bonusForModal = [...bonusWords].sort((a, b) => a.localeCompare(b));
+        completionOverlay.classList.add('show');
+        populateCompletionWordLists(mainForModal, bonusForModal);
+        startCelebrationBatch();
+    }
+
     function maybeFinishLevel(options = {}) {
         if (!wordRows.length || !wordRows.every(r => r.filled) || completionPending || levelComplete) return;
         completionPending = true;
-        // Persist filled board immediately so a kill during the celebrate delay can resume.
+        levelComplete = true;
+        // Award + persist before the settle delay so a kill/resume cannot re-grant coins.
+        const copy = grantLevelClearRewards();
         saveProgress();
         const delay = options.immediate ? 0 : COMPLETION_DELAY_MS;
         setTimeout(async () => {
-            if (levelComplete) {
-                completionPending = false;
-                return;
-            }
-            levelComplete = true;
             completionPending = false;
-            if (playMode === 'daily' && dailyChallenge) {
-                const already = dailyCompletedKeys.has(dailyChallenge.dateKey);
-                const reward = already ? levelCompletionReward : dailyReward;
-                coins += reward;
-                coinsEarnedThisLevel += reward;
-                dailyCompletedKeys.add(dailyChallenge.dateKey);
-                rememberClearedRun(dailyChallenge.dateKey, ANSWERS, [...bonusWords]);
-                completionHeading.textContent = already ? 'Daily done!' : 'Daily cleared!';
-                completionCoins.textContent = already
-                    ? `Replay complete · ${coinsEarnedThisLevel} coins`
-                    : `Brutal win · ${coinsEarnedThisLevel} coins · ${ANSWERS.length} words`;
-                completionBonusWords.textContent = `Daily Challenge ${dailyChallenge.dateLabel} · ${ANSWERS.length} board words`;
-                nextLevelButton.textContent = 'Back to Campaign';
-                syncDailyCard();
-            } else {
-                coins += levelCompletionReward;
-                coinsEarnedThisLevel += levelCompletionReward;
-                if (currentLevel < 150) highestUnlockedLevel = Math.max(highestUnlockedLevel, currentLevel + 1);
-                rememberClearedRun(currentLevel, ANSWERS, [...bonusWords]);
-                completionHeading.textContent = Math.random() < .5 ? 'Great!' : 'Amazing!';
-                completionCoins.textContent = `You earned ${coinsEarnedThisLevel} coins this level!`;
-                const foundBonusList = [...bonusWords].sort();
-                completionBonusWords.textContent = foundBonusList.length
-                    ? `Bonus words found: ${foundBonusList.join(' · ')}`
-                    : 'No bonus words this time — keep exploring!';
-                nextLevelButton.textContent = currentLevel >= 150 ? 'World Map' : 'Next Level';
-            }
-            updateCoins();
-            renderLevelMap();
-            completionOverlay.classList.add('show');
-            spawnConfetti();
-            playAssetSound('complete_sfx', () => playPop(880));
-            haptic([18, 40, 22, 40, 36]);
+            showCompletionModal(copy);
             await saveProgress();
         }, delay);
     }
 
     function resumeCompletionIfNeeded() {
-        if (levelComplete || completionPending) return;
+        if (completionPending) return;
+        if (levelComplete) {
+            if (completionOverlay && !completionOverlay.classList.contains('show')) {
+                showCompletionModal(buildCompletionCopy());
+            }
+            return;
+        }
         if (wordRows.length && wordRows.every(r => r.filled)) {
             maybeFinishLevel({ immediate: true });
         }
@@ -1792,7 +1990,7 @@ async function runLetterLink() {
         dragging = false;
         pointerPos = null;
         preview.textContent = '';
-        completionOverlay.classList.remove('show');
+        hideCompletionOverlay();
         feedbackToast.classList.remove('show');
     }
 
@@ -1855,7 +2053,7 @@ async function runLetterLink() {
         suppressRunCapture = false;
         closeLevelMap();
         settingsOverlay.classList.remove('show');
-        completionOverlay.classList.remove('show');
+        hideCompletionOverlay();
         closeDailyCalendar();
         showToast(`Daily · ${dailyChallenge.dateLabel} · ${dailyChallenge.words.length} words`);
         syncDailyCard();
@@ -1926,14 +2124,14 @@ async function runLetterLink() {
             resumeCompletionIfNeeded();
             suppressRunCapture = false;
             showTutorialForLevel();
-            completionOverlay.classList.remove('show');
+            hideCompletionOverlay();
             await saveProgress();
             syncDailyCard();
             showToast('Back to campaign');
             return;
         }
         if (currentLevel >= 150) {
-            completionOverlay.classList.remove('show');
+            hideCompletionOverlay();
             openLevelMap();
             await saveProgress();
             return;
@@ -2279,7 +2477,7 @@ async function runLetterLink() {
     function submitWord() {
         const word = currentWord();
         selectedIndices = [];
-        if (word.length < 2) {
+        if (word.length < 2 || (word.length === 2 && !BONUS_DICTIONARY.has(word) && !ANSWERS.includes(word))) {
             preview.textContent = '';
             return;
         }

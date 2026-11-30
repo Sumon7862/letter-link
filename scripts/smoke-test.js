@@ -30,7 +30,9 @@ function exists(rel) {
     'js/assets.js',
     'js/lib.js',
     'js/bonus-lexicon.js',
+    'js/bonus-bn-reject.js',
     'js/levels.js',
+    'js/bangla-gloss.js',
     'js/dictionary.js',
     'js/game.js',
     'js/scale.js',
@@ -56,6 +58,9 @@ try {
     vm.createContext(sandbox);
     if (exists('js/bonus-lexicon.js')) {
         vm.runInContext(read('js/bonus-lexicon.js'), sandbox);
+    }
+    if (exists('js/bonus-bn-reject.js')) {
+        vm.runInContext(read('js/bonus-bn-reject.js'), sandbox);
     }
     vm.runInContext(read('js/levels.js'), sandbox);
     const data = sandbox.window.LetterLinkData || sandbox.LetterLinkData;
@@ -100,16 +105,29 @@ try {
         } else {
             ok('bonus dictionary size healthy');
         }
-        const junk = ['ANI', 'AIN', 'ARF', 'BRR', 'AAA', 'AOL', 'BMW', 'BBC'].filter(w => bonus.has(w));
+        const junk = [
+            'ANI', 'AIN', 'ARF', 'BRR', 'AAA', 'AOL', 'BMW', 'BBC',
+            'AD', 'AE', 'AG', 'AR', 'DE', 'ED', 'EN', 'NE', 'RE', 'DER', 'ER', 'ES',
+            'LAN', 'LAT', 'LEN', 'CINGULAR'
+        ].filter(w => bonus.has(w));
         if (junk.length) fail('bonus junk words', junk.join(','));
         else ok('bonus junk words filtered');
+        const textbookTwo = ['AT', 'AN', 'DO', 'GO', 'IN', 'IS', 'IT', 'TO', 'WE'];
+        const missingTwo = textbookTwo.filter(w => !bonus.has(w));
+        if (missingTwo.length) fail('textbook two-letter missing', missingTwo.join(','));
+        else ok('textbook two-letter kept');
         const lenCounts = { 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0 };
         for (const w of bonus) {
             if (lenCounts[w.length] !== undefined) lenCounts[w.length] += 1;
         }
-        const thin = Object.entries(lenCounts).filter(([, n]) => n < 30).map(([l]) => l);
+        // Length 2 is a tiny textbook whitelist (~20); 3–8 need healthy coverage.
+        if (lenCounts[2] < 10 || lenCounts[2] > 30) fail('bonus 2-letter whitelist size', lenCounts[2]);
+        else ok(`bonus 2-letter whitelist ok (${lenCounts[2]})`);
+        const thin = Object.entries(lenCounts)
+            .filter(([l, n]) => Number(l) >= 3 && n < 30)
+            .map(([l]) => l);
         if (thin.length) fail('bonus length coverage', thin.join(','));
-        else ok(`bonus lengths 2-8 covered (${Object.values(lenCounts).join('/')})`);
+        else ok(`bonus lengths 3-8 covered (${[3,4,5,6,7,8].map(l => lenCounts[l]).join('/')})`);
     }
 } catch (error) {
     fail('levels load', error.message);
@@ -263,7 +281,8 @@ if (/LetterLinkTTS/.test(mainJava) && /TextToSpeech/.test(mainJava)) {
 [
     'opening-screen', 'completion-overlay', 'tutorial-overlay', 'settings-overlay',
     'level-map-overlay', 'left-dock', 'right-dock', 'word-preview', 'feedback-toast',
-    'privacy-overlay', 'privacy-policy-button', 'exit-confirm-overlay', 'update-offer-overlay'
+    'privacy-overlay', 'privacy-policy-button', 'exit-confirm-overlay', 'update-offer-overlay',
+    'completion-main-list', 'completion-bonus-list'
 ].forEach(id => {
     if (htmlSrc.includes(`id="${id}"`)) ok(`phase6 ui #${id}`);
     else fail(`phase6 ui #${id}`);
